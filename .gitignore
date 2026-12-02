@@ -1,0 +1,5 @@
+/build*
+/.libmorse-build-source/
+/subprojects/packagecache/
+/subprojects/libmorsedec/
+/subprojects/.wraplock

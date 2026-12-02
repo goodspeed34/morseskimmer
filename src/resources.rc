@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <windows.h>
+#include "resource.h"
+#include "version.h"
+
+IDD_SETTINGS DIALOGEX 0, 0, 250, 172
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Morse Skimmer Settings"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "Receiver", -1, 10, 13, 67, 10
+    COMBOBOX IDC_MODE, 80, 10, 158, 45, CBS_DROPDOWNLIST | WS_TABSTOP
+    LTEXT "Audio input", -1, 10, 31, 67, 10
+    COMBOBOX IDC_INPUT, 80, 28, 158, 85, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    GROUPBOX "Radio control", -1, 7, 48, 236, 92
+    LTEXT "Backend", -1, 15, 64, 60, 10
+    COMBOBOX IDC_BACKEND, 80, 61, 153, 68, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Host", -1, 15, 84, 60, 10
+    EDITTEXT IDC_HOST, 80, 81, 153, 14, ES_AUTOHSCROLL
+    LTEXT "TCP port", -1, 15, 103, 60, 10
+    EDITTEXT IDC_PORT, 80, 100, 60, 14, ES_NUMBER | ES_AUTOHSCROLL
+    LTEXT "OmniRig slot", -1, 15, 122, 60, 10
+    COMBOBOX IDC_RIG, 80, 118, 84, 45, CBS_DROPDOWNLIST | WS_TABSTOP
+    DEFPUSHBUTTON "OK", IDOK, 128, 150, 52, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 186, 150, 52, 14
+END
+
+IDD_TUNE DIALOGEX 0, 0, 178, 68
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Tune Receiver"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "Dial frequency (Hz)", -1, 8, 14, 82, 10
+    EDITTEXT IDC_FREQ, 89, 11, 81, 15, ES_NUMBER | ES_AUTOHSCROLL
+    DEFPUSHBUTTON "Tune", IDOK, 59, 45, 52, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 118, 45, 52, 14
+END
+
+1 VERSIONINFO
+FILEVERSION MS_VERSION_NUM
+PRODUCTVERSION MS_VERSION_NUM
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "FileDescription", "Morse Skimmer"
+            VALUE "FileVersion", MS_VERSION
+            VALUE "LegalCopyright", "Copyright (C) 2026 Gong BI1XJT <BI1XJT@rad1o.cn>"
+            VALUE "ProductName", "Morse Skimmer"
+            VALUE "ProductVersion", MS_VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

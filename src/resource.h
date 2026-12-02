@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#define IDD_SETTINGS 100
+#define IDD_TUNE 101
+#define IDC_INPUT 110
+#define IDC_BACKEND 111
+#define IDC_HOST 112
+#define IDC_PORT 113
+#define IDC_FREQ 114
+#define IDC_RIG 115
+#define IDC_MODE 116
