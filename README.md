@@ -6,6 +6,13 @@ decodes multiple CW signals from 3 kHz receiver audio or SoftRock I/Q with
 Its native Windows interface includes a scrolling waterfall, band scope,
 decoded channel list, callsign view, and selected-channel transcript.
 
+## Run the portable release
+
+Extract the Windows x64 ZIP and open `MorseSkimmer.exe` from the extracted folder.
+The two runtime DLLs need to stay beside the executable. The build targets
+Windows 7 SP1 and later. See [release notes](CHANGELOG.md) for the tested
+configurations.
+
 ## Build
 
 The compatibility target is 64-bit Windows 7 SP1 and later. Build on a supported
@@ -30,16 +37,20 @@ MINGW64 executable or on its `PATH`.
 
 ## Use
 
-1. Open **Settings** and select the receiver mode and recording device.
+1. Open **View → Radio and Audio Settings** and select the receiver mode and
+   recording device.
    **3 kHz Radio** captures 48 kHz mono PCM and analyzes 200–3000 Hz audio tones.
    **SoftRock (stereo I/Q)** captures 48 kHz stereo PCM (left is I, right is Q)
    and analyzes offsets from −12 to +12 kHz around the receiver center. Use a
    stereo recording input and set the SoftRock oscillator externally.
-2. Select **Start Audio** to decode. Select a channel to see its transcript.
-   **View → Callsign List** shows words classified as callsigns by LibMorse.
-3. To control a radio, select a backend in **Settings** and configure it as
-   below. Use **Read Dial** to query the dial or **Ctrl+F** to enter a frequency
-   in hertz.
+2. Select **Receiver** or press **F2** to start or stop decoding. Select a row or
+   click near a track in the waterfall to view its transcript. Press **F4** to
+   filter the list to channels with callsigns identified by LibMorse.
+3. To control a radio, select a backend in **Radio and Audio Settings** and
+   configure it as below. Click **RX Dial** to read the dial or press **Ctrl+F**
+   to enter a frequency in hertz.
+4. Press **F3** to show or hide the band scope. Open **View → Waterfall
+   Settings** to preview changes to brightness, contrast, gamma, and the palette.
 
 | Backend | Setup |
 | --- | --- |
@@ -56,6 +67,11 @@ outside the initial version.
 The project follows [Semantic Versioning](https://semver.org/) with Git tags
 named `vMAJOR.MINOR.PATCH`. The version in `meson.build` also supplies the About
 dialog and Windows executable metadata.
+
+The [icon generator](tools/render_icons.py) uses only the Python standard library.
+Run it after changing the glyph artwork. To package a build, copy the matching
+runtime DLLs beside the executable and run
+`tools/package-release.ps1 -BuildDirectory build -WinpthreadsLicense <path-to-COPYING>`.
 
 Copyright © 2026 Gong BI1XJT <BI1XJT@rad1o.cn>.
 Licensed under the [GNU General Public License v3.0 or later](LICENSE).

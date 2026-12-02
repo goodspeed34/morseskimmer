@@ -7,6 +7,12 @@
 
 Receiver::~Receiver() { stop(); }
 
+void Receiver::reset() {
+    if (decoder_ && !md_reset(decoder_))
+        throw std::runtime_error("LibMorse could not reset the decode session.");
+    spectrum_.fill(0);
+}
+
 void Receiver::start(UINT device, ReceiverMode mode) {
     if (running()) return;
     mode_ = mode;

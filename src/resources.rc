@@ -1,7 +1,38 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <windows.h>
+#include <commctrl.h>
 #include "resource.h"
 #include "version.h"
+
+IDI_APP ICON "icons/app.ico"
+IDI_START ICON "icons/start.ico"
+IDI_STOP ICON "icons/stop.ico"
+IDI_SCOPE ICON "icons/scope.ico"
+IDI_CALLS ICON "icons/calls.ico"
+IDI_BLIND ICON "icons/blind.ico"
+IDI_WATERFALL ICON "icons/waterfall.ico"
+IDI_RADIO ICON "icons/radio.ico"
+IDI_READ ICON "icons/read.ico"
+IDI_TUNE ICON "icons/tune.ico"
+IDI_CLEAR ICON "icons/clear.ico"
+1 RT_MANIFEST "morseskimmer.manifest"
+
+IDD_WATERFALL DIALOGEX 0, 0, 232, 132
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Waterfall Settings"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "Brightness", -1, 9, 15, 58, 10
+    CONTROL "", IDC_BRIGHTNESS, "msctls_trackbar32", WS_TABSTOP | TBS_AUTOTICKS, 67, 8, 155, 23
+    LTEXT "Contrast", -1, 9, 40, 58, 10
+    CONTROL "", IDC_CONTRAST, "msctls_trackbar32", WS_TABSTOP | TBS_AUTOTICKS, 67, 33, 155, 23
+    LTEXT "Gamma", -1, 9, 65, 58, 10
+    CONTROL "", IDC_GAMMA, "msctls_trackbar32", WS_TABSTOP | TBS_AUTOTICKS, 67, 58, 155, 23
+    AUTOCHECKBOX "Color palette", IDC_COLOR, 9, 86, 90, 13, WS_TABSTOP
+    PUSHBUTTON "Defaults", IDC_DEFAULTS, 9, 108, 55, 15
+    DEFPUSHBUTTON "OK", IDOK, 108, 108, 55, 15
+    PUSHBUTTON "Cancel", IDCANCEL, 168, 108, 55, 15
+END
 
 IDD_SETTINGS DIALOGEX 0, 0, 250, 172
 STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
@@ -15,11 +46,11 @@ BEGIN
     GROUPBOX "Radio control", -1, 7, 48, 236, 92
     LTEXT "Backend", -1, 15, 64, 60, 10
     COMBOBOX IDC_BACKEND, 80, 61, 153, 68, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT "Host", -1, 15, 84, 60, 10
+    LTEXT "Host", IDC_HOST_LABEL, 15, 84, 60, 10
     EDITTEXT IDC_HOST, 80, 81, 153, 14, ES_AUTOHSCROLL
-    LTEXT "TCP port", -1, 15, 103, 60, 10
+    LTEXT "TCP port", IDC_PORT_LABEL, 15, 103, 60, 10
     EDITTEXT IDC_PORT, 80, 100, 60, 14, ES_NUMBER | ES_AUTOHSCROLL
-    LTEXT "OmniRig slot", -1, 15, 122, 60, 10
+    LTEXT "OmniRig slot", IDC_RIG_LABEL, 15, 122, 60, 10
     COMBOBOX IDC_RIG, 80, 118, 84, 45, CBS_DROPDOWNLIST | WS_TABSTOP
     DEFPUSHBUTTON "OK", IDOK, 128, 150, 52, 14
     PUSHBUTTON "Cancel", IDCANCEL, 186, 150, 52, 14

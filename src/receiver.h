@@ -38,6 +38,7 @@ public:
     bool running() const { return input_ != nullptr; }
     void start(UINT device, ReceiverMode mode);
     void stop();
+    void reset();
     bool poll();
     std::vector<Channel> channels() const;
     const Spectrum& spectrum() const { return spectrum_; }
