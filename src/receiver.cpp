@@ -61,16 +61,17 @@ bool Receiver::configureDecoder(DecodeRange range, int capacity) {
     if (range) {
         morsedec_config config;
         md_config_init(&config);
-        config.sample_rate = sampleRate;
+        config.sample_rate = sampleRate_;
+        config.fft_size = 2 * std::lround(sampleRate_ * 0.064);
         // libmorsedec needs ten FFT bins on either side of a carrier for
         // tracking and noise measurement. Include those guard bins outside the
         // requested passband so signals at its edges can be detected.
-        const float guard = 12.0f * sampleRate / 6144.0f;
-        const float lowest = mode_ == ReceiverMode::SoftRock ? -sampleRate / 2.0f : 0.0f;
+        const float guard = 12.0f * sampleRate_ / config.fft_size;
+        const float lowest = mode_ == ReceiverMode::Audio ? 0.0f : -sampleRate_ / 2.0f;
         config.min_frequency = std::max(lowest, range->first - guard);
-        config.max_frequency = std::min(sampleRate / 2.0f, range->second + guard);
+        config.max_frequency = std::min(sampleRate_ / 2.0f, range->second + guard);
         config.max_channels = capacity;
-        replacement = mode_ == ReceiverMode::SoftRock ? md_new_iq(&config) : md_new(&config);
+        replacement = mode_ == ReceiverMode::Audio ? md_new(&config) : md_new_iq(&config);
         if (!replacement) throw std::runtime_error("Could not initialize libmorsedec for the selected decoder range.");
     }
     if (decoder_) md_delete(decoder_);
@@ -81,34 +82,50 @@ bool Receiver::configureDecoder(DecodeRange range, int capacity) {
 }
 
 void Receiver::start(int device, ReceiverMode mode, DecodeRange range, int capacity,
-                     const std::optional<std::wstring>& playbackId) {
+                     AudioSource source, const std::wstring& playbackId, int sampleRate,
+                     std::unique_ptr<DesktopAudioCapture> stream) {
     if (running()) return;
+    if (!supportsSampleRate(mode, sampleRate))
+        throw std::runtime_error("The selected sample rate is unavailable for this receiver mode.");
     mode_ = mode;
-    const bool iq = mode == ReceiverMode::SoftRock;
+    sampleRate_ = sampleRate;
+    displayHop_ = (sampleRate * defaultDisplayHop + defaultAudioSampleRate / 2) / defaultAudioSampleRate;
+    // Keep the FFT window close to its original duration using a power-of-two length.
+    const int target = defaultFftSize * sampleRate / defaultAudioSampleRate;
+    fftSize_ = 1;
+    while (target > fftSize_ * 3 / 2) fftSize_ *= 2;
+    const bool iq = mode != ReceiverMode::Audio;
     try {
         configureDecoder(range, capacity);
         transform_ = iq
-            ? fftwf_plan_dft_1d(fftSize, reinterpret_cast<fftwf_complex*>(fftInput_.data()),
+            ? fftwf_plan_dft_1d(fftSize_, reinterpret_cast<fftwf_complex*>(fftInput_.data()),
                                fftOutput_.data(), FFTW_FORWARD, FFTW_ESTIMATE)
-            : fftwf_plan_dft_r2c_1d(fftSize, fftInput_.data(), fftOutput_.data(), FFTW_ESTIMATE);
+            : fftwf_plan_dft_r2c_1d(fftSize_, fftInput_.data(), fftOutput_.data(), FFTW_ESTIMATE);
         if (!transform_) throw std::runtime_error("Could not initialize the waterfall FFT.");
-        for (int i = 0; i < fftSize; ++i)
-            window_[i] = static_cast<float>(0.5 - 0.5 * std::cos(6.283185307179586 * i / (fftSize - 1)));
+        for (int i = 0; i < fftSize_; ++i)
+            window_[i] = static_cast<float>(0.5 - 0.5 * std::cos(6.283185307179586 * i / (fftSize_ - 1)));
         const int count = iq ? 2 : 1;
-        if (playbackId) {
-            playback_ = openDesktopAudio(*playbackId, sampleRate, count);
+        if (stream) {
+            playback_ = std::move(stream);
+        } else if (source == AudioSource::Desktop) {
+            playback_ = openDesktopAudio(playbackId, sampleRate, count);
+        } else if (source == AudioSource::Application) {
+            playback_ = openApplicationAudio(playbackId, sampleRate, count);
         } else {
             initializeAudio();
             const auto index = device < 0 ? Pa_GetDefaultInputDevice() : device;
             const auto* info = Pa_GetDeviceInfo(index);
             if (!info || info->maxInputChannels < count)
-                throw std::runtime_error(iq ? "Select a stereo input for SoftRock." : "No audio input is available.");
+                throw std::runtime_error(iq ? "Select a stereo input for SDR I/Q (IF)." : "No audio input is available.");
             PaStreamParameters capture{};
             capture.device = index;
             capture.channelCount = count;
             capture.sampleFormat = paInt16;
             capture.suggestedLatency = info->defaultLowInputLatency;
-            requireAudio(Pa_OpenStream(&input_, &capture, nullptr, sampleRate, displayHop, paNoFlag, nullptr, nullptr));
+            const auto opened = Pa_OpenStream(&input_, &capture, nullptr, sampleRate, displayHop_, paNoFlag, nullptr, nullptr);
+            if (opened == paInvalidSampleRate)
+                throw std::runtime_error("The recording device does not support " + std::to_string(sampleRate) + " Hz.");
+            requireAudio(opened);
             requireAudio(Pa_StartStream(input_));
         }
         spectrum_.fill(0);
@@ -139,19 +156,19 @@ void Receiver::stop() {
 
 bool Receiver::poll() {
     if (!running()) return false;
-    const bool iq = mode_ == ReceiverMode::SoftRock;
+    const bool iq = mode_ != ReceiverMode::Audio;
     const std::size_t channels = iq ? 2 : 1;
     frames_.clear();
     long blocks = 32;
     if (input_) {
         const auto available = Pa_GetStreamReadAvailable(input_);
         if (available < 0) requireAudio(static_cast<PaError>(available));
-        blocks = std::min<long>(available / displayHop, blocks);
+        blocks = std::min<long>(available / displayHop_, blocks);
     }
-    std::array<std::int16_t, displayHop * 2> input{};
+    std::array<std::int16_t, maxDisplayHop * 2> input;
     bool readSamples = false;
     for (long i = 0; i < blocks; ++i) {
-        std::size_t count = displayHop;
+        std::size_t count = displayHop_;
         if (playback_) {
             count = playback_->read(input.data(), count);
             if (!count) break;
@@ -172,38 +189,34 @@ bool Receiver::poll() {
 
 void Receiver::analyze(const std::int16_t* samples, std::size_t count, std::size_t channels) {
     const auto band = receiverBand(mode_);
-    const int first = band.low * fftSize / sampleRate;
-    const int last = (band.high * fftSize + sampleRate - 1) / sampleRate;
+    const auto fftLength = static_cast<std::size_t>(fftSize_);
+    const auto power = [&](int bin) {
+        const auto& value = fftOutput_[bin < 0 ? bin + fftSize_ : bin];
+        return value[0] * value[0] + value[1] * value[1];
+    };
+    const float gain = (channels == 2 ? 2.0f : 4.0f) / fftSize_;
     while (count) {
-        const auto take = std::min(count, fftSize - historyCount_);
+        const auto take = std::min(count, fftLength - historyCount_);
         std::copy_n(samples, take * channels, fftHistory_.data() + historyCount_ * channels);
         samples += take * channels;
         count -= take;
         historyCount_ += take;
-        if (historyCount_ < fftSize) continue;
-        for (std::size_t j = 0; j < fftSize * channels; ++j)
+        if (historyCount_ < fftLength) continue;
+        for (std::size_t j = 0; j < fftLength * channels; ++j)
             fftInput_[j] = window_[j / channels] * fftHistory_[j] / 32768.0f;
         fftwf_execute(transform_);
-        std::array<float, fftSize> power;
-        for (int bin = first; bin <= last; ++bin) {
-            const auto& value = fftOutput_[(bin + fftSize) % fftSize];
-            power[bin - first] = value[0] * value[0] + value[1] * value[1];
-        }
         for (std::size_t j = 0; j < spectrum_.size(); ++j) {
             const float bin = (band.low + (band.high - band.low) * static_cast<float>(j) /
-                              (spectrum_.size() - 1)) * fftSize / sampleRate;
+                              (spectrum_.size() - 1)) * fftSize_ / sampleRate_;
             const auto lower = static_cast<int>(std::floor(bin));
-            const auto index = lower - first;
-            const auto upper = std::min(lower + 1, last) - first;
             const float fraction = bin - lower;
-            const float level = power[index] * (1.0f - fraction) + power[upper] * fraction;
-            const float gain = (channels == 2 ? 2.0f : 4.0f) / fftSize;
+            const float level = power(lower) * (1.0f - fraction) + power(lower + 1) * fraction;
             const float db = 10 * std::log10(std::max(level * gain * gain, 1e-12f));
             spectrum_[j] = std::clamp((db + 90) / 65, 0.0f, 1.0f);
         }
         frames_.push_back(spectrum_);
-        historyCount_ = fftSize - displayHop;
-        std::memmove(fftHistory_.data(), fftHistory_.data() + displayHop * channels,
+        historyCount_ = fftLength - displayHop_;
+        std::memmove(fftHistory_.data(), fftHistory_.data() + displayHop_ * channels,
                      historyCount_ * channels * sizeof(*samples));
     }
 }

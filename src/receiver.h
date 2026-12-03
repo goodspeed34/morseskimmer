@@ -7,6 +7,7 @@
 #include <morsedec.h>
 #include <portaudio.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -15,15 +16,26 @@
 #include <vector>
 
 constexpr int decoderCapacity = 32;
-enum class ReceiverMode { Audio, SoftRock };
+enum class ReceiverMode { Audio, SdrIq, SdrConsole };
+enum class AudioSource { Recording, Desktop, Application };
+
+inline constexpr int defaultAudioSampleRate = 48000;
+inline constexpr std::array audioSampleRates{
+    8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, defaultAudioSampleRate, 88200, 96000, 176400, 192000
+};
+
+inline bool supportsSampleRate(ReceiverMode mode, long rate) {
+    return (mode == ReceiverMode::Audio || rate >= 32000) &&
+           std::find(audioSampleRates.begin(), audioSampleRates.end(), rate) != audioSampleRates.end();
+}
 
 struct ReceiverBand {
     int low, high, tick;
 };
 
 constexpr ReceiverBand receiverBand(ReceiverMode mode) {
-    return mode == ReceiverMode::SoftRock ? ReceiverBand{-12000, 12000, 4000}
-                                         : ReceiverBand{100, 3000, 500};
+    return mode == ReceiverMode::Audio ? ReceiverBand{100, 3000, 500}
+                                       : ReceiverBand{-12000, 12000, 4000};
 }
 
 struct DecodedCall {
@@ -75,7 +87,9 @@ public:
     bool running() const { return input_ != nullptr || playback_ != nullptr; }
     using DecodeRange = std::optional<std::pair<int, int>>;
     void start(int device, ReceiverMode mode, DecodeRange range, int capacity,
-               const std::optional<std::wstring>& playbackId = std::nullopt);
+               AudioSource source = AudioSource::Recording, const std::wstring& playbackId = {},
+               int sampleRate = defaultAudioSampleRate, std::unique_ptr<DesktopAudioCapture> stream = {});
+    std::int64_t centerFrequency() { return playback_ ? playback_->centerFrequency() : 0; }
     bool configureDecoder(DecodeRange range, int capacity);
     void stop();
     void reset();
@@ -87,9 +101,10 @@ public:
     const std::vector<Spectrum>& spectrumFrames() const { return frames_; }
 
 private:
-    static constexpr int sampleRate = 48000;
-    static constexpr int fftSize = 4096;
-    static constexpr int displayHop = 512;
+    static constexpr int defaultFftSize = 4096;
+    static constexpr int defaultDisplayHop = 512;
+    static constexpr int maxFftSize = defaultFftSize * audioSampleRates.back() / defaultAudioSampleRate;
+    static constexpr int maxDisplayHop = defaultDisplayHop * audioSampleRates.back() / defaultAudioSampleRate;
     PaStream* input_ = nullptr;
     std::unique_ptr<DesktopAudioCapture> playback_;
     morsedec_decoder_t* decoder_ = nullptr;
@@ -97,11 +112,14 @@ private:
     ReceiverMode mode_ = ReceiverMode::Audio;
     DecodeRange range_;
     int capacity_ = decoderCapacity;
-    std::array<float, fftSize * 2> fftInput_{};
-    std::array<fftwf_complex, fftSize> fftOutput_{};
-    std::array<float, fftSize> window_{};
+    int sampleRate_ = defaultAudioSampleRate;
+    int fftSize_ = defaultFftSize;
+    int displayHop_ = defaultDisplayHop;
+    std::array<float, maxFftSize * 2> fftInput_{};
+    std::array<fftwf_complex, maxFftSize> fftOutput_{};
+    std::array<float, maxFftSize> window_{};
     Spectrum spectrum_{};
-    std::array<std::int16_t, fftSize * 2> fftHistory_{};
+    std::array<std::int16_t, maxFftSize * 2> fftHistory_{};
     std::size_t historyCount_ = 0;
     std::vector<Spectrum> frames_;
     bool decoding_ = true;

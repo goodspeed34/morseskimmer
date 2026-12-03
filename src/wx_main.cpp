@@ -422,7 +422,8 @@ private:
     void status() {
         SetStatusText(receiver_.running() ? (blind_ ? "Blind mode" : "Receiving") : "Receiver stopped", 0);
         SetStatusText(wxString::Format("Decoders %zu / %d", channels_.size(), decoderLimit(settings_.misc)), 1);
-        SetStatusText(message_.empty() ? radioName(settings_.radio.backend) : message_, 2);
+        const bool console = settings_.mode == ReceiverMode::SdrConsole;
+        SetStatusText(message_.empty() ? (console ? wxString("SDRConsole V3") : radioName(settings_.radio.backend)) : message_, 2);
         SetStatusText(network_.listening() ? wxString::Format("Telnet users %zu", network_.users()) : "", 3);
         for (const auto& item : {std::pair{Capture, receiver_.running()}, std::pair{Scope, visible(scope_)},
                                  std::pair{Calls, visible(calls_)}, std::pair{Blind, blind_},
@@ -437,9 +438,11 @@ private:
             toolbar_->SetToolNormalBitmap(Capture, shownRunning_ ? stopIcon_ : startIcon_);
             toolbar_->SetToolShortHelp(Capture, shownRunning_ ? "Stop receiver (F2)" : "Start receiver (F2)");
         }
-        dialButton_->SetLabel(dial_ ? wxString::Format("%.3f kHz", dial_ / 1000.0) : wxString("Read dial"));
-        dialButton_->Enable(!pending_.valid());
-        toolbar_->EnableTool(Tune, !pending_.valid());
+        const auto frequency = console ? rfOrigin() : dial_;
+        dialButton_->SetLabel(frequency ? wxString::Format("%.3f kHz", frequency / 1000.0)
+                                        : wxString(console ? "Center frequency" : "Read dial"));
+        dialButton_->Enable(!console && !pending_.valid());
+        toolbar_->EnableTool(Tune, !console && !pending_.valid());
     }
 
     static bool visible(wxWindow* window) { return window && window->IsShown(); }
@@ -784,8 +787,10 @@ private:
     }
 
     std::int64_t rfOrigin() const {
-        if (settings_.mode == ReceiverMode::SoftRock) return settings_.centerHz;
-        return !dialReadFailed_ && dial_ > settings_.pitch ? dial_ - rfDirection() * settings_.pitch : 0;
+        if (settings_.mode == ReceiverMode::SdrConsole) return receiver_.running() ? sdrCenter_ : 0;
+        const auto dial = dialReadFailed_ ? 0 : dial_;
+        if (settings_.mode == ReceiverMode::SdrIq) return settings_.centerHz ? settings_.centerHz : dial;
+        return dial > settings_.pitch ? dial - rfDirection() * settings_.pitch : 0;
     }
 
     Receiver::DecodeRange decoderRange() const {
@@ -829,12 +834,23 @@ private:
                 network_.configure(previous.network, previous.operatorInfo);
                 throw std::runtime_error("Could not save settings.");
             }
-            const bool audioChanged = next.mode != previous.mode || next.desktopAudio != previous.desktopAudio ||
-                (next.desktopAudio ? next.playbackId != previous.playbackId : next.inputName != previous.inputName);
+            const auto inputSelection = [](const AppSettings& settings) -> const std::wstring& {
+                if (settings.audioSource == AudioSource::Application) return settings.playbackApplication;
+                if (settings.audioSource == AudioSource::Desktop) return settings.playbackId;
+                return settings.inputName;
+            };
+            const auto consoleOptions = [](const SdrConsoleSettings& console) {
+                return std::tie(console.host, console.port, console.listener);
+            };
+            const bool console = next.mode == ReceiverMode::SdrConsole;
+            const bool audioChanged = next.mode != previous.mode || next.sampleRate != previous.sampleRate ||
+                (console ? consoleOptions(next.sdrConsole) != consoleOptions(previous.sdrConsole)
+                         : next.audioSource != previous.audioSource || inputSelection(next) != inputSelection(previous));
             const auto radioOptions = [](const RadioSettings& radio) {
                 return std::tie(radio.backend, radio.host, radio.port, radio.rig);
             };
-            if (radioOptions(previous.radio) != radioOptions(next.radio)) {
+            if (radioOptions(previous.radio) != radioOptions(next.radio) ||
+                console != (previous.mode == ReceiverMode::SdrConsole)) {
                 dial_ = 0;
                 ++radioGeneration_;
             }
@@ -913,8 +929,17 @@ private:
     }
 
     void start() {
+        if (settings_.mode == ReceiverMode::SdrConsole) {
+            if (receiver_.running()) return;
+            sdrCenter_ = 0;
+            auto stream = openSdrConsole(settings_.sdrConsole, settings_.sampleRate);
+            receiver_.start(-1, settings_.mode, decoderRange(), decoderLimit(settings_.misc),
+                            AudioSource::Recording, {}, settings_.sampleRate, std::move(stream));
+            display_.clear();
+            return;
+        }
         int input = -1;
-        if (!settings_.desktopAudio && !settings_.inputName.empty()) {
+        if (settings_.audioSource == AudioSource::Recording && !settings_.inputName.empty()) {
             for (const auto& candidate : audioInputs()) {
                 auto name = wxString::FromUTF8(candidate.name);
                 if (name.empty()) name = wxString(candidate.name.c_str(), wxConvLibc);
@@ -922,14 +947,17 @@ private:
             }
             if (input < 0) throw std::runtime_error("The selected recording device is unavailable.");
         }
-        const auto playback = settings_.desktopAudio ? std::optional(settings_.playbackId) : std::nullopt;
-        receiver_.start(input, settings_.mode, decoderRange(), decoderLimit(settings_.misc), playback);
+        const auto& playback = settings_.audioSource == AudioSource::Application
+            ? settings_.playbackApplication : settings_.playbackId;
+        receiver_.start(input, settings_.mode, decoderRange(), decoderLimit(settings_.misc),
+                        settings_.audioSource, playback, settings_.sampleRate);
         display_.clear();
         nextDialRead_ = {};
     }
 
     void request(std::int64_t hz, bool automatic = false, bool remote = false) {
         if (pending_.valid()) return;
+        if (settings_.mode == ReceiverMode::SdrConsole) return;
         if (settings_.radio.backend == RadioBackend::None) { setup(); return; }
         pending_ = std::async(std::launch::async, radioFrequency, settings_.radio, hz);
         pendingRadioGeneration_ = radioGeneration_;
@@ -968,6 +996,7 @@ private:
             if (name == "SKIMMER/QSY") {
                 const auto hz = frequency(1000);
                 if (!atEnd()) return "Usage: SKIMMER/QSY <kHz>";
+                if (settings_.mode == ReceiverMode::SdrConsole) return "Tune the radio in SDR Console.";
                 if (pending_.valid()) return "CAT request in progress.";
                 if (settings_.radio.backend == RadioBackend::None) return "CAT is disabled.";
                 if (settings_.radio.backend == RadioBackend::OmniRig) return "Confirm OmniRig tuning in Morse Skimmer.";
@@ -976,12 +1005,13 @@ private:
                 return "Tuning requested.";
             }
             if (name == "SKIMMER/LO_FREQ") {
-                if (settings_.mode != ReceiverMode::SoftRock) return "Select SoftRock I/Q to set the center frequency.";
+                if (settings_.mode != ReceiverMode::SdrIq) return "Select SDR I/Q (IF) to set the center frequency.";
                 const auto hz = frequency(1);
                 if (!atEnd()) return "Usage: SKIMMER/LO_FREQ <Hz>";
                 const auto previous = settings_.centerHz;
+                const auto previousOrigin = rfOrigin();
                 settings_.centerHz = hz;
-                try { applyDecodeRange(previous != hz); }
+                try { applyDecodeRange(previousOrigin != rfOrigin()); }
                 catch (...) { settings_.centerHz = previous; throw; }
                 updateChannels(receiver_.channels());
                 return "I/Q center frequency set for this session.";
@@ -1057,6 +1087,7 @@ private:
             case ReadDial: request(0); break;
             case Tune: {
                 if (pending_.valid()) break;
+                if (settings_.mode == ReceiverMode::SdrConsole) break;
                 if (settings_.radio.backend == RadioBackend::None) { setup(); break; }
                 wxTextEntryDialog dialog(this, "Dial frequency (Hz)", "Tune Receiver",
                                          dial_ ? wxString::Format("%lld", static_cast<long long>(dial_)) : wxString{});
@@ -1095,6 +1126,18 @@ private:
         if (network_.users() != before) status();
         const auto now = std::chrono::steady_clock::now();
         try {
+            if (settings_.mode == ReceiverMode::SdrConsole && receiver_.running()) {
+                const auto center = receiver_.centerFrequency();
+                if (center != sdrCenter_) {
+                    sdrCenter_ = center;
+                    receiver_.reset();
+                    display_.clear();
+                    applyDecodeRange();
+                    updateChannels({});
+                    chart_->refreshOverlay();
+                    status();
+                }
+            }
             if (receiver_.poll()) {
                 const auto& frames = receiver_.spectrumFrames();
                 for (const auto& frame : frames) display_.append(filteredSpectrum(frame));
@@ -1118,24 +1161,19 @@ private:
             wxMessageBox(wxString::FromUTF8(error.what()), "Audio input", wxOK | wxICON_WARNING, this);
         }
         if (pending_.valid() && pending_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            const auto previousOrigin = rfOrigin();
             try {
                 const auto updated = pending_.get();
                 if (pendingRadioGeneration_ == radioGeneration_) {
-                    if (dial_ != updated) {
-                        dial_ = updated;
-                        dialReadFailed_ = false;
-                        applyDecodeRange(true);
-                    } else if (dialReadFailed_) {
-                        dialReadFailed_ = false;
-                        applyDecodeRange(true);
-                    }
+                    dial_ = updated;
+                    dialReadFailed_ = false;
+                    if (previousOrigin != rfOrigin()) applyDecodeRange(true);
                     if (!automaticRead_) message_ = "Dial ready";
                 }
             } catch (const std::exception& error) {
                 if (pendingRadioGeneration_ == radioGeneration_) {
-                    const bool lostOrigin = rfOrigin() != 0 && settings_.mode == ReceiverMode::Audio;
                     dialReadFailed_ = true;
-                    if (lostOrigin) {
+                    if (previousOrigin != rfOrigin()) {
                         try { applyDecodeRange(true); }
                         catch (const std::exception&) { receiver_.stop(); updateChannels({}); }
                     }
@@ -1147,9 +1185,11 @@ private:
             nextDialRead_ = now + (dialReadFailed_ ? std::chrono::seconds(5) : std::chrono::seconds(1));
             status();
         }
-        if (!settingsOpen_ && !pending_.valid() && now >= nextDialRead_ && receiver_.running() &&
-            settings_.mode == ReceiverMode::Audio && settings_.radio.backend != RadioBackend::None &&
-            (network_.listening() || settings_.network.spectrum || settings_.misc.cwOnly)) {
+        const bool autoReadDial = (settings_.mode == ReceiverMode::SdrIq && settings_.centerHz == 0) ||
+            (settings_.mode == ReceiverMode::Audio &&
+             (network_.listening() || settings_.network.spectrum || settings_.misc.cwOnly));
+        if (autoReadDial && !settingsOpen_ && !pending_.valid() && now >= nextDialRead_ &&
+            receiver_.running() && settings_.radio.backend != RadioBackend::None) {
             request(0, true);
         }
     }
@@ -1189,6 +1229,7 @@ private:
     std::vector<CallsignSpan> transcriptSpans_;
     std::future<std::int64_t> pending_;
     std::int64_t dial_ = 0;
+    std::int64_t sdrCenter_ = 0;
     unsigned pendingRadioGeneration_ = 0, radioGeneration_ = 0;
     bool settingsOpen_ = false, automaticRead_ = false, quietRadioRequest_ = false, dialReadFailed_ = false;
     std::chrono::steady_clock::time_point nextChannelRead_, nextScopePaint_, nextDialRead_;

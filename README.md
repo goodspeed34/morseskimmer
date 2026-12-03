@@ -1,7 +1,7 @@
 # Morse Skimmer
 
 Morse Skimmer is an open-source desktop CW receiver and skimmer. It
-decodes multiple CW signals from 3 kHz receiver audio or SoftRock I/Q with
+decodes multiple CW signals from 3 kHz receiver audio or SDR I/Q (IF) with
 [libmorsedec v0.3.2](https://github.com/goodspeed34/libmorsedec/tree/v0.3.2).
 Its wxWidgets desktop interface includes an OpenGL waterfall on `wxGLCanvas`,
 a separate band scope, a callsign view, and a selected-channel transcript.
@@ -40,6 +40,10 @@ meson setup build --buildtype=release -Dprefer_static=true \
 meson compile -C build MorseSkimmer
 ```
 
+To build the optional SDR Console bridge, install the Visual Studio C++ MFC
+component and run `./tools/build-sdr-console-bridge.ps1 -BuildDirectory build`
+from PowerShell. Keep the generated DLL beside `MorseSkimmer.exe`.
+
 For Linux and macOS, provide a wxWidgets 3.2 or later SDK with OpenGL and networking enabled
 and `wx-config` on `PATH`. Also install the development packages for Cairo,
 FFTW3 single precision, PortAudio, and libcurl. Linux needs an OpenGL
@@ -61,18 +65,33 @@ build, extract that revision into `subprojects/libmorsedec` before setup.
 
 1. Open **View → Settings** and select the receiver mode on **Radio** and the
    recording device on **Audio**.
-   **3 kHz Radio** captures 48 kHz mono PCM and analyzes 100–3000 Hz audio tones.
-   **SoftRock (stereo I/Q)** captures 48 kHz stereo PCM (left is I, right is Q)
-   and analyzes offsets from −12 to +12 kHz around the receiver center. Use a
-   stereo recording input, set the SoftRock oscillator externally, and enter
-   its center frequency on **Radio** to enable RF-based features.
+   **3 kHz Radio** captures mono PCM and analyzes 100–3000 Hz audio tones.
+   **SDR I/Q (IF)** captures stereo PCM (left is I, right is Q) and analyzes
+   offsets from −12 to +12 kHz around the receiver center. Leave the center
+   frequency blank on **Radio** to follow the radio's dial through **CAT**, or
+   enter a fixed center frequency for RF-based features.
+   Set **Sample rate** on **Audio** to match your source. The default is
+   48 kHz. SDR I/Q (IF) requires at least 32 kHz to cover the full passband.
+   On Windows, **SDRConsole V3** receives I/Q and center frequency directly
+   from the [SDR Console Data Repeater](https://www.sdr-radio.com/data-repeater).
+   The mode appears when `SDRRepeater.dll` is installed under
+   `Program Files\SDR-Radio.com (V3)` and `MorseSkimmerSdrConsole.dll` is beside
+   the executable. Start the radio and Data Repeater in SDR Console, then set
+   the repeater host and TCP port in Morse Skimmer. The defaults are
+   `127.0.0.1:50050` and local UDP port `50051`. Tune the radio in SDR Console.
    Set **Filter bandwidth** on the Radio tab to restrict the displayed and
    decoded audio range around the CW pitch. Enter 0 for the full audio range.
    On Windows and Linux, choose **Desktop playback (loopback)** on **Audio**
    to capture the system mix from the default or a selected playback device.
    Linux uses PulseAudio or PipeWire with `pipewire-pulse`.
-   For SoftRock loopback, use a stereo output carrying I on the left and Q
+   For SDR I/Q (IF) loopback, use a stereo output carrying I on the left and Q
    on the right. The endpoint is selected each time the receiver starts.
+   On Windows build 20348 or later, choose **Application playback** and select
+   a running app with an open window. This captures the app and its child
+   processes across playback devices. You can mute the speakers while decoding.
+   Leave the app unmuted in Windows Volume Mixer so its audio reaches the capture
+   stream. To silence only the SDR while leaving other apps audible, route the
+   SDR to a separate virtual playback device and leave its session unmuted.
 2. Select **Receiver** or press **F2** to start or stop decoding. The bandmap
    shows each decoder's status. Green means decoding, gray means paused,
    blue means locked and decoding, purple means locked and paused, and amber
@@ -116,7 +135,7 @@ their corresponding XDG files are missing.
 
 | Tab | Options |
 | --- | --- |
-| **Audio** | Choose a recording input or a desktop playback output on Windows and Linux. On macOS, select a virtual loopback input if your audio system provides one. |
+| **Audio** | Choose a recording input or a desktop playback output on Windows and Linux. Supported Windows builds also offer per-application playback capture. On macOS, select a virtual loopback input if your audio system provides one. |
 | **Operator** | Station callsign, first name, QTH, and grid locator. The Telnet greeting uses this identity. The station callsign identifies published DX spots. |
 | **Network** | Enable the Telnet cluster on port 7300 by default. Configure the listen address, password, CQ-only filtering, and permission to use SKIMMER commands. The default listen address is `127.0.0.1`. Spectrum output sends [N1MM Logger+ XML](https://n1mmwp.hamdocs.com/appendices/external-udp-broadcasts/?hilite=radioinfo) to the configured IPv4 destination and port, defaulting to `127.0.0.1:13064`. Both services are initially disabled. |
 | **Calls** | Set Minimal, Normal, Aggressive, or Paranoid validation. Minimal uses one clear copy, Normal uses a database match or two clear copies, Aggressive uses a database match or three clear copies, and Paranoid requires a match and two clear copies. Update the separate Super Check Partial list using the Update button. You can also supply a custom `.dta`, `.scp`, or plain-text callsign list. An empty custom path looks for `Master.dta` in the data folder. Choose colors from validation confidence or logger status. |
@@ -128,7 +147,7 @@ It supports callsign login, optional password, fixed-column `DX de` spots
 with UTC timestamps, `SH/DX` history, and `BYE`. Use `SET/DX` or `SET/NODX`
 to control live delivery in the current session. Authorized logger commands include `SKIMMER/START`,
 `SKIMMER/STOP`, `SKIMMER/SETT`, `SKIMMER/STATUS`, `SKIMMER/LO_FREQ` for
-the SoftRock center frequency, and `SKIMMER/QSY` for rigctld or FLrig. OmniRig
+the SDR I/Q (IF) center frequency, and `SKIMMER/QSY` for rigctld or FLrig. OmniRig
 tuning uses the confirmation in the desktop app. Telnet uses unencrypted
 connections and its password is stored locally with the settings.
 

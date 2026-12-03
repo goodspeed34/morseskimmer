@@ -130,7 +130,7 @@ public:
         const auto& sink = query.sinks.front();
         sinkIndex_ = sink.index;
         if (channels == 2 && sink.channelMap.channels != 2)
-            throw std::runtime_error("SoftRock loopback requires a stereo playback device carrying I and Q.");
+            throw std::runtime_error("SDR I/Q (IF) loopback requires a stereo playback device carrying I and Q.");
 
         const pa_sample_spec format{PA_SAMPLE_S16NE, static_cast<uint32_t>(rate), static_cast<uint8_t>(channels)};
         constexpr auto streamError = "Could not start desktop audio capture";

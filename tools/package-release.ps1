@@ -28,6 +28,10 @@ $files = [ordered]@{
 foreach ($path in $files.Values) {
     if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing $path" }
 }
+$bridge = Join-Path $build 'MorseSkimmerSdrConsole.dll'
+if (Test-Path -LiteralPath $bridge -PathType Leaf) {
+    $files['MorseSkimmerSdrConsole.dll'] = $bridge
+}
 
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem

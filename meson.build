@@ -19,7 +19,7 @@ endif
 audio = dependency('portaudio-2.0', static: windows)
 sources = files('src/wx_main.cpp', 'src/receiver.cpp', 'src/cairo_display.cpp', 'src/gl_waterfall.cpp',
                 'src/bandmap_labels.cpp', 'src/settings.cpp', 'src/settings_ui.cpp', 'src/network.cpp',
-                'src/desktop_audio.cpp')
+                'src/desktop_audio.cpp', 'src/sdr_console.cpp')
 deps = [decoder.get_variable('morsedec_dep'), cairo, audio, dependency('threads')]
 args = []
 link_args = []

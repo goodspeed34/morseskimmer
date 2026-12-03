@@ -94,6 +94,7 @@ struct Page {
     wxBoxSizer* layout;
     wxSizer* group = nullptr;
     wxFlexGridSizer* fields = nullptr;
+    std::vector<std::pair<wxWindow*, wxStaticText*>> rowLabels;
 
     Page(wxNotebook& book, const wxString& title)
         : window(new wxPanel(&book)), layout(new wxBoxSizer(wxVERTICAL)) {
@@ -116,8 +117,18 @@ struct Page {
             fields->AddGrowableCol(1);
             group->Add(fields, 0, wxEXPAND | wxALL, window->FromDIP(8));
         }
-        fields->Add(new wxStaticText(parent(), wxID_ANY, label), 0, wxALIGN_CENTER_VERTICAL);
+        auto* caption = new wxStaticText(parent(), wxID_ANY, label);
+        fields->Add(caption, 0, wxALIGN_CENTER_VERTICAL);
         fields->Add(field, 1, wxEXPAND);
+        rowLabels.emplace_back(field, caption);
+    }
+
+    void showRow(wxWindow* field, bool show) {
+        if (!field) return;
+        const auto row = std::find_if(rowLabels.begin(), rowLabels.end(),
+                                      [field](const auto& entry) { return entry.first == field; });
+        if (row != rowLabels.end()) row->second->Show(show);
+        field->Show(show);
     }
 
     wxTextCtrl* text(const wxString& label, const wxString& value, int length, long style = 0) {
@@ -149,10 +160,11 @@ struct Page {
         return box;
     }
 
-    void hint(const wxString& text) {
+    wxStaticText* hint(const wxString& text) {
         auto* message = new wxStaticText(window, wxID_ANY, text);
         message->Wrap(window->FromDIP(472));
         layout->Add(message, 0, wxALL | wxEXPAND, window->FromDIP(14));
+        return message;
     }
 };
 }
@@ -165,10 +177,18 @@ AppSettings readAppSettings(const wxConfigBase& c) {
     const auto string = [&](const wxString& key, const std::string& value) {
         return utf8(c.Read(key, wxString::FromUTF8(value)));
     };
-    s.mode = c.ReadLong("/Receiver/Mode", 0) == 1 ? ReceiverMode::SoftRock : ReceiverMode::Audio;
+    const auto mode = c.ReadLong("/Receiver/Mode", 0);
+    if (mode == static_cast<long>(ReceiverMode::SdrIq)) s.mode = ReceiverMode::SdrIq;
+    if (mode == static_cast<long>(ReceiverMode::SdrConsole) && sdrConsoleAvailable()) s.mode = ReceiverMode::SdrConsole;
     s.inputName = c.Read("/Receiver/InputName", "").ToStdWstring();
-    s.desktopAudio = c.ReadBool("/Receiver/DesktopAudio", false);
+    const auto legacySource = c.ReadBool("/Receiver/DesktopAudio", false) ? AudioSource::Desktop : AudioSource::Recording;
+    const auto source = c.ReadLong("/Receiver/AudioSource", static_cast<long>(legacySource));
+    s.audioSource = source >= 0 && source <= static_cast<long>(AudioSource::Application)
+        ? static_cast<AudioSource>(source) : legacySource;
     s.playbackId = c.Read("/Receiver/PlaybackId", "").ToStdWstring();
+    s.playbackApplication = c.Read("/Receiver/PlaybackApplication", "").ToStdWstring();
+    const auto sampleRate = c.ReadLong("/Receiver/SampleRate", defaultAudioSampleRate);
+    if (supportsSampleRate(s.mode, sampleRate)) s.sampleRate = static_cast<int>(sampleRate);
     s.radio.backend = static_cast<RadioBackend>(integer("/Radio/Backend", 0, 0, 3));
 #ifndef _WIN32
     if (s.radio.backend == RadioBackend::OmniRig) s.radio.backend = RadioBackend::None;
@@ -176,6 +196,9 @@ AppSettings readAppSettings(const wxConfigBase& c) {
     s.radio.host = c.Read("/Radio/Host", "127.0.0.1").ToStdWstring();
     s.radio.port = integer("/Radio/Port", 4532, 1, 65535);
     s.radio.rig = integer("/Radio/Rig", 1, 1, 2);
+    s.sdrConsole.host = c.Read("/SdrConsole/Host", wxString(s.sdrConsole.host)).ToStdWstring();
+    s.sdrConsole.port = integer("/SdrConsole/Port", s.sdrConsole.port, 1, 65535);
+    s.sdrConsole.listener = integer("/SdrConsole/Listener", s.sdrConsole.listener, 1, 65535);
     s.pitch = integer("/Receiver/Pitch", s.pitch, 100, 3000);
     s.filterBandwidth = integer("/Receiver/FilterBandwidth", 0, 0, 2900);
     if (s.filterBandwidth > 0 && s.filterBandwidth < 200) s.filterBandwidth = 200;
@@ -219,8 +242,11 @@ void writeAppSettings(wxConfigBase& c, const AppSettings& s) {
     };
     c.Write("/Receiver/Mode", static_cast<long>(s.mode));
     c.Write("/Receiver/InputName", wxString(s.inputName));
-    c.Write("/Receiver/DesktopAudio", s.desktopAudio);
+    c.Write("/Receiver/AudioSource", static_cast<long>(s.audioSource));
+    c.Write("/Receiver/DesktopAudio", s.audioSource == AudioSource::Desktop);
     c.Write("/Receiver/PlaybackId", wxString(s.playbackId));
+    c.Write("/Receiver/PlaybackApplication", wxString(s.playbackApplication));
+    c.Write("/Receiver/SampleRate", static_cast<long>(s.sampleRate));
     c.Write("/Receiver/Pitch", static_cast<long>(s.pitch));
     c.Write("/Receiver/FilterBandwidth", static_cast<long>(s.filterBandwidth));
     c.Write("/Receiver/LowerSideband", s.lowerSideband);
@@ -229,6 +255,9 @@ void writeAppSettings(wxConfigBase& c, const AppSettings& s) {
     c.Write("/Radio/Host", wxString(s.radio.host));
     c.Write("/Radio/Port", static_cast<long>(s.radio.port));
     c.Write("/Radio/Rig", static_cast<long>(s.radio.rig));
+    c.Write("/SdrConsole/Host", wxString(s.sdrConsole.host));
+    c.Write("/SdrConsole/Port", static_cast<long>(s.sdrConsole.port));
+    c.Write("/SdrConsole/Listener", static_cast<long>(s.sdrConsole.listener));
     const auto& o = s.operatorInfo;
     string("/Operator/Callsign", o.callsign);
     string("/Operator/Name", o.name);
@@ -282,30 +311,47 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
 
     Page radio(*book, "Radio");
     radio.section("Receiver");
-    auto* mode = radio.choice("Mode", {"3 kHz radio", "SoftRock I/Q"}, static_cast<int>(s.mode));
+    wxArrayString modes{"3 kHz radio", "SDR I/Q (IF)"};
+    const bool sdrConsole = sdrConsoleAvailable();
+    if (sdrConsole) modes.Add("SDRConsole V3");
+    auto* mode = radio.choice("Mode", modes, static_cast<int>(s.mode));
     auto* pitch = radio.number("CW pitch (Hz)", s.pitch, 100, 3000);
     auto* bandwidth = radio.number("Filter bandwidth (Hz, 0 = full)", s.filterBandwidth, 0, 2900);
     auto* sideband = radio.choice("CW sideband", {"Upper", "Lower"}, s.lowerSideband ? 1 : 0);
     auto* center = radio.text("I/Q center frequency (Hz)", s.centerHz ? wxString::Format("%lld",
                               static_cast<long long>(s.centerHz)) : wxString{}, 12);
-    radio.hint("The I/Q center frequency or CAT dial reading supplies RF frequencies for spots, spectrum output, and CW band filtering.");
-    const auto enableRadio = [&] {
-        const bool audio = mode->GetSelection() == 0;
-        pitch->Enable(audio);
-        bandwidth->Enable(audio);
-        sideband->Enable(audio);
-        center->Enable(!audio);
-    };
-    mode->Bind(wxEVT_CHOICE, [&](wxCommandEvent&) { enableRadio(); });
-    enableRadio();
+    center->SetHint("Use CAT dial frequency");
+    auto* centerHint = radio.hint("Leave the center frequency blank to follow the radio's CAT dial frequency.");
+    wxTextCtrl* consoleHost = nullptr;
+    wxSpinCtrl* consolePort = nullptr;
+    wxSpinCtrl* consoleListener = nullptr;
+    wxStaticText* consoleHint = nullptr;
+    if (sdrConsole) {
+        consoleHost = radio.text("Data Repeater host", wxString(s.sdrConsole.host), 255);
+        consolePort = radio.number("Data Repeater TCP port", s.sdrConsole.port, 1, 65535);
+        consoleListener = radio.number("Local UDP listener port", s.sdrConsole.listener, 1, 65535);
+        consoleHint = radio.hint("Start the Data Repeater and tune the radio in SDR Console.");
+    }
 
     Page audio(*book, "Audio");
     audio.section("Audio source");
-    auto* source = desktopAudioAvailable() ?
-        audio.choice("Capture from", {"Recording device", "Desktop playback (loopback)"}, s.desktopAudio ? 1 : 0)
-        : nullptr;
+    const bool desktopAvailable = desktopAudioAvailable();
+    const bool applicationAvailable = applicationAudioAvailable();
+    wxArrayString sourceNames{"Recording device"};
+    std::vector<AudioSource> audioSources{AudioSource::Recording};
+    if (desktopAvailable || s.audioSource == AudioSource::Desktop) {
+        sourceNames.Add(desktopAvailable ? "Desktop playback (loopback)" : "Desktop playback (unavailable)");
+        audioSources.push_back(AudioSource::Desktop);
+    }
+    if (applicationAvailable || s.audioSource == AudioSource::Application) {
+        sourceNames.Add(applicationAvailable ? "Application playback" : "Application playback (unavailable)");
+        audioSources.push_back(AudioSource::Application);
+    }
+    const auto selectedSource = std::find(audioSources.begin(), audioSources.end(), s.audioSource);
+    auto* source = audioSources.size() > 1
+        ? audio.choice("Capture from", sourceNames, static_cast<int>(selectedSource - audioSources.begin())) : nullptr;
     wxArrayString devices{"Default recording device"};
-    wxString audioError;
+    wxString inputError, playbackError, applicationError;
     try {
         for (const auto& device : audioInputs()) {
             auto name = wxString::FromUTF8(device.name);
@@ -313,14 +359,14 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
             if (devices.Index(name) == wxNOT_FOUND) devices.Add(name);
         }
     } catch (const std::exception& e) {
-        audioError = wxString::FromUTF8(e.what());
+        inputError = wxString::FromUTF8(e.what());
     }
     const wxString savedDevice(s.inputName);
     if (!savedDevice.empty() && devices.Index(savedDevice) == wxNOT_FOUND) devices.Add(savedDevice);
     auto* device = audio.choice("Input device", devices, savedDevice.empty() ? 0 : devices.Index(savedDevice));
     wxChoice* playback = nullptr;
     std::vector<std::wstring> playbackIds{L""};
-    if (source) {
+    if (desktopAvailable) {
         int selected = 0;
         wxArrayString outputs{"Default playback device"};
         try {
@@ -330,7 +376,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
                 playbackIds.push_back(output.id);
             }
         } catch (const std::exception& e) {
-            if (audioError.empty()) audioError = wxString::FromUTF8(e.what());
+            playbackError = wxString::FromUTF8(e.what());
         }
         if (!selected && !s.playbackId.empty()) {
             selected = outputs.GetCount();
@@ -338,17 +384,68 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
             playbackIds.push_back(s.playbackId);
         }
         playback = audio.choice("Playback device", outputs, selected);
-        const auto enableSource = [source, device, playback] {
-            const bool loopback = source->GetSelection() == 1;
-            device->Enable(!loopback);
-            playback->Enable(loopback);
-        };
-        source->Bind(wxEVT_CHOICE, [enableSource](wxCommandEvent&) { enableSource(); });
-        enableSource();
     }
-    audio.hint(audioError.empty() ?
-               "Use mono audio for a 3 kHz radio, or stereo audio carrying I and Q for a SoftRock receiver." :
-               audioError);
+    wxChoice* application = nullptr;
+    std::vector<std::wstring> applicationPaths{L""};
+    if (applicationAvailable) {
+        wxArrayString apps{"Select a running application"};
+        int selected = 0;
+        try {
+            const auto running = applicationAudioSources();
+            for (const auto& app : running) {
+                if (app.id == s.playbackApplication) selected = apps.GetCount();
+                const auto sameName = std::count_if(running.begin(), running.end(),
+                    [&](const auto& candidate) { return candidate.name == app.name; });
+                apps.Add(wxString(sameName == 1 ? app.name : app.id));
+                applicationPaths.push_back(app.id);
+            }
+        } catch (const std::exception& e) {
+            applicationError = wxString::FromUTF8(e.what());
+        }
+        if (!selected && !s.playbackApplication.empty()) {
+            selected = apps.GetCount();
+            apps.Add(wxString(s.playbackApplication) + " (closed)");
+            applicationPaths.push_back(s.playbackApplication);
+        }
+        application = audio.choice("Playback application", apps, selected);
+    }
+    auto* sampleRate = audio.choice("Sample rate", {}, wxNOT_FOUND);
+    std::vector<int> selectableRates;
+    const auto showSampleRates = [&] {
+        const int previous = sampleRate->GetSelection() == wxNOT_FOUND
+            ? s.sampleRate : selectableRates.at(sampleRate->GetSelection());
+        const auto receiverMode = static_cast<ReceiverMode>(mode->GetSelection());
+        const int rate = supportsSampleRate(receiverMode, previous) ? previous : defaultAudioSampleRate;
+        selectableRates.clear();
+        sampleRate->Clear();
+        for (const int candidate : audioSampleRates) {
+            if (!supportsSampleRate(receiverMode, candidate)) continue;
+            selectableRates.push_back(candidate);
+            const auto index = sampleRate->Append(wxString::Format("%d Hz", candidate));
+            if (candidate == rate) sampleRate->SetSelection(index);
+        }
+    };
+    showSampleRates();
+    auto* audioHint = audio.hint("Use mono audio for a 3 kHz radio, or stereo audio carrying I and Q for SDR I/Q (IF).");
+    auto* inputHint = inputError.empty() ? nullptr : audio.hint(inputError);
+    auto* playbackHint = playbackError.empty() ? nullptr : audio.hint(playbackError);
+    auto* applicationHint = application ? audio.hint(applicationError.empty()
+        ? "For silent playback, mute the speakers and leave the selected application unmuted in Volume Mixer."
+        : applicationError) : nullptr;
+    const auto showAudioSource = [&] {
+        const auto selected = source ? audioSources.at(source->GetSelection()) : AudioSource::Recording;
+        const bool localAudio = mode->GetSelection() != static_cast<int>(ReceiverMode::SdrConsole);
+        audio.showRow(source, localAudio);
+        audio.showRow(device, localAudio && selected == AudioSource::Recording);
+        audio.showRow(playback, localAudio && selected == AudioSource::Desktop);
+        audio.showRow(application, localAudio && selected == AudioSource::Application);
+        audioHint->Show(localAudio);
+        if (inputHint) inputHint->Show(localAudio && selected == AudioSource::Recording);
+        if (playbackHint) playbackHint->Show(localAudio && selected == AudioSource::Desktop);
+        if (applicationHint) applicationHint->Show(localAudio && selected == AudioSource::Application);
+        audio.window->Layout();
+    };
+    if (source) source->Bind(wxEVT_CHOICE, [&](wxCommandEvent&) { showAudioSource(); });
 
     Page cat(*book, "CAT");
     cat.section("Radio control");
@@ -363,18 +460,41 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
 #ifdef _WIN32
     rig = cat.choice("OmniRig rig", {"Rig 1", "Rig 2"}, s.radio.rig - 1);
 #endif
-    const auto enableCat = [&] {
-        const auto choice = backend->GetSelection();
-        host->Enable(choice == 1 || choice == 2);
-        port->Enable(choice == 1 || choice == 2);
-        if (rig) rig->Enable(choice == 3);
+    auto* consoleCatHint = sdrConsole ? cat.hint("SDRConsole V3 supplies the center frequency through Data Repeater.") : nullptr;
+    const auto showCatBackend = [&] {
+        const auto choice = static_cast<RadioBackend>(backend->GetSelection());
+        const bool catEnabled = mode->GetSelection() != static_cast<int>(ReceiverMode::SdrConsole);
+        const bool networked = catEnabled && (choice == RadioBackend::Rigctld || choice == RadioBackend::Flrig);
+        cat.showRow(backend, catEnabled);
+        cat.showRow(host, networked);
+        cat.showRow(port, networked);
+        cat.showRow(rig, catEnabled && choice == RadioBackend::OmniRig);
+        if (consoleCatHint) consoleCatHint->Show(!catEnabled);
+        cat.window->Layout();
     };
     backend->Bind(wxEVT_CHOICE, [&](wxCommandEvent&) {
         if (backend->GetSelection() == 2 && port->GetValue() == 4532) port->SetValue(12345);
         if (backend->GetSelection() == 1 && port->GetValue() == 12345) port->SetValue(4532);
-        enableCat();
+        showCatBackend();
     });
-    enableCat();
+    const auto showReceiverMode = [&] {
+        const auto selected = static_cast<ReceiverMode>(mode->GetSelection());
+        const bool console = selected == ReceiverMode::SdrConsole;
+        radio.showRow(pitch, selected == ReceiverMode::Audio);
+        radio.showRow(bandwidth, selected == ReceiverMode::Audio);
+        radio.showRow(sideband, selected == ReceiverMode::Audio);
+        radio.showRow(center, selected == ReceiverMode::SdrIq);
+        centerHint->Show(selected == ReceiverMode::SdrIq);
+        radio.showRow(consoleHost, console);
+        radio.showRow(consolePort, console);
+        radio.showRow(consoleListener, console);
+        if (consoleHint) consoleHint->Show(console);
+        radio.window->Layout();
+        showSampleRates();
+        showAudioSource();
+        showCatBackend();
+    };
+    mode->Bind(wxEVT_CHOICE, [&](wxCommandEvent&) { showReceiverMode(); });
 
     Page misc(*book, "Misc");
     misc.section("Decoding");
@@ -495,14 +615,31 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
     dialog.SetSizerAndFit(body);
     const auto size = dialog.GetSize();
     dialog.SetSize(wxSize(std::max(size.x, dialog.FromDIP(570)), size.y));
+    showReceiverMode();
     dialog.CentreOnParent();
     while (dialog.ShowModal() == wxID_OK) {
         try {
             AppSettings next = s;
             next.mode = static_cast<ReceiverMode>(mode->GetSelection());
             next.inputName = device->GetSelection() > 0 ? device->GetStringSelection().ToStdWstring() : L"";
-            next.desktopAudio = source && source->GetSelection() == 1;
+            next.audioSource = source ? audioSources.at(source->GetSelection()) : AudioSource::Recording;
             if (playback) next.playbackId = playbackIds.at(playback->GetSelection());
+            if (application) next.playbackApplication = applicationPaths.at(application->GetSelection());
+            next.sampleRate = selectableRates.at(sampleRate->GetSelection());
+            const bool console = next.mode == ReceiverMode::SdrConsole;
+            if (consoleHost) {
+                next.sdrConsole.host = consoleHost->GetValue().Trim().Trim(false).ToStdWstring();
+                next.sdrConsole.port = static_cast<unsigned short>(consolePort->GetValue());
+                next.sdrConsole.listener = static_cast<unsigned short>(consoleListener->GetValue());
+            }
+            if (console && next.sdrConsole.host.empty()) {
+                book->SetSelection(0);
+                throw std::runtime_error("Enter the SDR Console Data Repeater host.");
+            }
+            if (!console && next.audioSource == AudioSource::Application && next.playbackApplication.empty()) {
+                book->SetSelection(1);
+                throw std::runtime_error("Select a playback application on the Audio tab.");
+            }
             next.pitch = pitch->GetValue();
             next.filterBandwidth = bandwidth->GetValue();
             if (next.mode == ReceiverMode::Audio && next.filterBandwidth > 0 &&
@@ -522,7 +659,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
             next.centerHz = frequency;
             const auto choice = static_cast<RadioBackend>(backend->GetSelection());
             const auto hostname = host->GetValue().Trim().Trim(false);
-            if ((choice == RadioBackend::Rigctld || choice == RadioBackend::Flrig) && hostname.empty()) {
+            if (!console && (choice == RadioBackend::Rigctld || choice == RadioBackend::Flrig) && hostname.empty()) {
                 book->SetSelection(2);
                 throw std::runtime_error("Enter the CAT server host.");
             }

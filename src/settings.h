@@ -3,6 +3,7 @@
 
 #include "radio.h"
 #include "receiver.h"
+#include "sdr_console.h"
 
 #include <filesystem>
 #include <string>
@@ -39,9 +40,11 @@ struct MiscSettings {
 struct AppSettings {
     ReceiverMode mode = ReceiverMode::Audio;
     std::wstring inputName;
-    bool desktopAudio = false;
-    std::wstring playbackId;
+    AudioSource audioSource = AudioSource::Recording;
+    std::wstring playbackId, playbackApplication;
+    int sampleRate = defaultAudioSampleRate;
     RadioSettings radio;
+    SdrConsoleSettings sdrConsole;
     int pitch = 600;
     int filterBandwidth = 0;
     bool lowerSideband = false;
