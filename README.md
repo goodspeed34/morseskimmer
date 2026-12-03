@@ -30,7 +30,8 @@ meson compile -C build MorseSkimmer
 For Linux and macOS, provide a wxWidgets 3.2 or later SDK with OpenGL and networking enabled
 and `wx-config` on `PATH`. Also install the development packages for Cairo,
 FFTW3 single precision, PortAudio, and libcurl. Linux needs an OpenGL
-development package. macOS uses the system OpenGL framework.
+development package and the PulseAudio client development package
+(`libpulse-dev` on Debian and Ubuntu). macOS uses the system OpenGL framework.
 
 ```sh
 meson setup build --buildtype=release
@@ -54,8 +55,9 @@ build, extract that revision into `subprojects/libmorsedec` before setup.
    its center frequency on **Radio** to enable RF-based features.
    Set **Filter bandwidth** on the Radio tab to restrict the displayed and
    decoded audio range around the CW pitch. Enter 0 for the full audio range.
-   On Windows, choose **Desktop playback (loopback)** on **Audio** to
-   capture the system mix from the default or a selected playback device.
+   On Windows and Linux, choose **Desktop playback (loopback)** on **Audio**
+   to capture the system mix from the default or a selected playback device.
+   Linux uses PulseAudio or PipeWire with `pipewire-pulse`.
    For SoftRock loopback, use a stereo output carrying I on the left and Q
    on the right. The endpoint is selected each time the receiver starts.
 2. Select **Receiver** or press **F2** to start or stop decoding. The bandmap
@@ -95,7 +97,7 @@ remaining compatibility gaps.
 
 | Tab | Options |
 | --- | --- |
-| **Audio** | Choose a recording input or, on Windows, a WASAPI desktop playback endpoint. On Linux and macOS, select a monitor or virtual loopback input when your audio system exposes one as a recording device. |
+| **Audio** | Choose a recording input or a desktop playback output on Windows and Linux. On macOS, select a virtual loopback input if your audio system provides one. |
 | **Operator** | Station callsign, first name, QTH, and grid locator. The Telnet greeting uses this identity. The station callsign identifies published DX spots. |
 | **Network** | Enable the Telnet cluster on port 7300 by default. Configure the listen address, password, CQ-only filtering, and permission to use SKIMMER commands. The default listen address is `127.0.0.1`. Spectrum output sends [N1MM Logger+ XML](https://n1mmwp.hamdocs.com/appendices/external-udp-broadcasts/?hilite=radioinfo) to the configured IPv4 destination and port, defaulting to `127.0.0.1:13064`. Both services are initially disabled. |
 | **Calls** | Set Minimal, Normal, Aggressive, or Paranoid validation. Minimal uses one clear copy, Normal uses a database match or two clear copies, Aggressive uses a database match or three clear copies, and Paranoid requires a match and two clear copies. Update the separate Super Check Partial list using the Update button. You can also supply a custom `.dta`, `.scp`, or plain-text callsign list. An empty custom path looks for `Master.dta` in the data folder. Choose colors from validation confidence or logger status. |

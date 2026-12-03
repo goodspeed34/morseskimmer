@@ -66,6 +66,10 @@ else
     deps += dependency('gl')
   endif
   sources += files('src/radio_posix.cpp')
+  if host_machine.system() == 'linux'
+    deps += dependency('libpulse')
+    sources += files('src/desktop_audio_pulse.cpp')
+  endif
 endif
 
 executable('MorseSkimmer', sources, include_directories: include_directories('.'),

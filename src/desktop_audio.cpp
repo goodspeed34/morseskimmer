@@ -187,7 +187,7 @@ std::unique_ptr<DesktopAudioCapture> openDesktopAudio(const std::wstring& id, in
     return std::make_unique<WasapiLoopback>(id, rate, channels);
 }
 
-#else
+#elif !defined(__linux__)
 
 bool desktopAudioAvailable() { return false; }
 std::vector<PlaybackDevice> desktopAudioOutputs() { return {}; }
