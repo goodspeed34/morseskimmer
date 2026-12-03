@@ -4,7 +4,9 @@
 #include <stdexcept>
 
 #ifdef _WIN32
+#include <winsock2.h>
 #include <windows.h>
+#include <shellapi.h>
 #include <shlobj.h>
 
 #include <algorithm>
@@ -13,8 +15,22 @@
 #include <cstring>
 #include <filesystem>
 #include <mutex>
+#include <type_traits>
 
 namespace {
+void initializeRepeaterSockets() {
+    struct Winsock {
+        Winsock() {
+            WSADATA data{};
+            const int error = WSAStartup(MAKEWORD(2, 2), &data);
+            if (error) throw std::runtime_error("Could not initialize Windows networking for SDR Console (" +
+                                                std::to_string(error) + ").");
+        }
+        ~Winsock() { WSACleanup(); }
+    };
+    static const Winsock winsock;
+}
+
 template<class Function>
 Function loadFunction(HMODULE dll, const char* name) {
     const auto address = dll ? GetProcAddress(dll, name) : nullptr;
@@ -29,48 +45,106 @@ bool isFile(const std::filesystem::path& path) {
     return attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY);
 }
 
+std::wstring setupValue(HKEY key, const wchar_t* name) {
+    constexpr DWORD flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ;
+    DWORD bytes = 0;
+    if (RegGetValueW(key, nullptr, name, flags, nullptr, nullptr, &bytes) != ERROR_SUCCESS || !bytes)
+        return {};
+    std::wstring value(bytes / sizeof(wchar_t), L'\0');
+    if (RegGetValueW(key, nullptr, name, flags, nullptr, value.data(), &bytes) != ERROR_SUCCESS)
+        return {};
+    value.resize(std::char_traits<wchar_t>::length(value.c_str()));
+    return value;
+}
+
+std::filesystem::path registeredDirectory(DWORD view) {
+    constexpr auto key = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\SDR-Radio.com (V3)";
+    HKEY handle = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, key, 0, KEY_QUERY_VALUE | view, &handle) != ERROR_SUCCESS) return {};
+    const std::unique_ptr<std::remove_pointer_t<HKEY>, decltype(&RegCloseKey)> registry(handle, RegCloseKey);
+    const std::filesystem::path location(setupValue(registry.get(), L"InstallLocation"));
+    if (location.is_absolute() && isFile(location / L"SDRRepeater.dll")) return location;
+
+    // The SDR Console installer may record only the uninstaller command.
+    const auto command = setupValue(registry.get(), L"UninstallString");
+    if (command.empty()) return {};
+    int argc = 0;
+    auto* argv = CommandLineToArgvW(command.c_str(), &argc);
+    const std::unique_ptr<wchar_t*, decltype(&LocalFree)> args(argv, LocalFree);
+    if (!argv || argc == 0) return {};
+    const std::filesystem::path uninstaller(argv[0]);
+    return uninstaller.is_absolute() ? uninstaller.parent_path() : std::filesystem::path{};
+}
+
+std::filesystem::path findRepeater(const SdrConsoleSettings& settings) {
+    if (!settings.dllPath.empty()) {
+        const std::filesystem::path path(settings.dllPath);
+        if (path.is_absolute() &&
+            CompareStringOrdinal(path.filename().c_str(), -1, L"SDRRepeater.dll", -1, TRUE) == CSTR_EQUAL &&
+            isFile(path)) return path;
+        return {};
+    }
+    for (const auto view : {KEY_WOW64_64KEY, KEY_WOW64_32KEY}) {
+        const auto directory = registeredDirectory(view);
+        if (!directory.empty() && isFile(directory / L"SDRRepeater.dll")) return directory / L"SDRRepeater.dll";
+    }
+    wchar_t programFiles[MAX_PATH]{};
+    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_PROGRAM_FILES, nullptr, SHGFP_TYPE_CURRENT, programFiles))) {
+        const auto path = std::filesystem::path(programFiles) / L"SDR-Radio.com (V3)" / L"SDRRepeater.dll";
+        if (isFile(path)) return path;
+    }
+    return {};
+}
+
 struct Repeater {
     using IqCallback = void (CALLBACK*)(const void*, int, int);
     using RadioCallback = void (CALLBACK*)(const wchar_t*, long long, unsigned);
     using Open = int (*)(const wchar_t*, const wchar_t*, unsigned short, unsigned short, HWND, IqCallback, RadioCallback);
     using Close = void (*)();
-    std::filesystem::path vendorPath;
     Open open = nullptr;
     Close close = nullptr;
 };
 
 const Repeater& repeater() {
-    // Keep the bridge loaded for the process lifetime. The vendor DLL owns worker threads.
-    static const Repeater api = [] {
-        wchar_t programFiles[MAX_PATH]{};
-        if (FAILED(SHGetFolderPathW(nullptr, CSIDL_PROGRAM_FILES, nullptr, SHGFP_TYPE_CURRENT, programFiles)))
-            return Repeater{};
-        const auto vendor = std::filesystem::path(programFiles) / L"SDR-Radio.com (V3)" / L"SDRRepeater.dll";
-        if (!isFile(vendor)) return Repeater{};
+    // Retain a loaded bridge while the process is running and retry a missing one.
+    static Repeater api;
+    if (!api.open || !api.close) {
         std::wstring exe(32768, L'\0');
         const auto length = GetModuleFileNameW(nullptr, exe.data(), static_cast<DWORD>(exe.size()));
-        if (!length || length == exe.size()) return Repeater{};
+        if (!length || length == exe.size()) return api;
         exe.resize(length);
         const auto bridge = std::filesystem::path(exe).parent_path() / L"MorseSkimmerSdrConsole.dll";
-        const auto module = LoadLibraryExW(bridge.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
-        return Repeater{vendor, loadFunction<Repeater::Open>(module, "openSdrConsoleRepeater"),
-                        loadFunction<Repeater::Close>(module, "closeSdrConsoleRepeater")};
-    }();
+        auto module = LoadLibraryExW(bridge.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (!module && GetLastError() == ERROR_INVALID_PARAMETER)
+            module = LoadLibraryExW(bridge.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+        if (module) {
+            const auto open = loadFunction<Repeater::Open>(module, "openSdrConsoleRepeater");
+            const auto close = loadFunction<Repeater::Close>(module, "closeSdrConsoleRepeater");
+            if (open && close) api = {open, close};
+            else FreeLibrary(module);
+        }
+    }
     return api;
 }
 
 class SdrConsoleCapture final : public DesktopAudioCapture {
 public:
-    SdrConsoleCapture(const SdrConsoleSettings& settings, int rate) : rate_(rate) {
+    SdrConsoleCapture(const std::filesystem::path& vendorPath, const SdrConsoleSettings& settings, int rate) : rate_(rate) {
+        initializeRepeaterSockets();
         {
             const std::lock_guard<std::mutex> lock(mutex_);
             if (active_) throw std::runtime_error("An SDR Console Data Repeater stream is already open.");
             active_ = this;
         }
-        if (!repeater().open(repeater().vendorPath.c_str(), settings.host.c_str(), settings.port,
-                             settings.listener, GetActiveWindow(), receiveIq, receiveRadio)) {
+        const int result = repeater().open(vendorPath.c_str(), settings.host.c_str(), settings.port,
+                                          settings.listener, GetActiveWindow(), receiveIq, receiveRadio);
+        if (result <= 0) {
             const std::lock_guard<std::mutex> lock(mutex_);
             active_ = nullptr;
+            if (result == -ERROR_PROC_NOT_FOUND)
+                throw std::runtime_error("SDRRepeater.dll does not expose the required Data Repeater interface. Update SDR Console V3.");
+            if (result < 0)
+                throw std::runtime_error("Could not load SDRRepeater.dll (Windows error " + std::to_string(-result) + ").");
             throw std::runtime_error("Could not connect to the SDR Console Data Repeater.");
         }
         const std::lock_guard<std::mutex> lock(mutex_);
@@ -197,17 +271,26 @@ private:
 };
 }
 
-bool sdrConsoleAvailable() {
+bool sdrConsoleBridgeAvailable() {
     const auto& api = repeater();
-    return api.open && api.close && isFile(api.vendorPath);
+    return api.open && api.close;
+}
+
+bool sdrConsoleAvailable(const SdrConsoleSettings& settings) {
+    return sdrConsoleBridgeAvailable() && !findRepeater(settings).empty();
 }
 #else
-bool sdrConsoleAvailable() { return false; }
+bool sdrConsoleBridgeAvailable() { return false; }
+bool sdrConsoleAvailable(const SdrConsoleSettings&) { return false; }
 #endif
 
 std::unique_ptr<DesktopAudioCapture> openSdrConsole(const SdrConsoleSettings& settings, int sampleRate) {
 #ifdef _WIN32
-    if (sdrConsoleAvailable()) return std::make_unique<SdrConsoleCapture>(settings, sampleRate);
+    if (sdrConsoleBridgeAvailable()) {
+        const auto path = findRepeater(settings);
+        if (!path.empty()) return std::make_unique<SdrConsoleCapture>(path, settings, sampleRate);
+        throw std::runtime_error("Could not find SDRRepeater.dll. Select it in Settings on the Radio tab.");
+    }
 #else
     (void)settings;
     (void)sampleRate;

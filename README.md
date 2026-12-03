@@ -74,9 +74,11 @@ build, extract that revision into `subprojects/libmorsedec` before setup.
    48 kHz. SDR I/Q (IF) requires at least 32 kHz to cover the full passband.
    On Windows, **SDRConsole V3** receives I/Q and center frequency directly
    from the [SDR Console Data Repeater](https://www.sdr-radio.com/data-repeater).
-   The mode appears when `SDRRepeater.dll` is installed under
-   `Program Files\SDR-Radio.com (V3)` and `MorseSkimmerSdrConsole.dll` is beside
-   the executable. Start the radio and Data Repeater in SDR Console, then set
+   Keep `MorseSkimmerSdrConsole.dll` beside the executable. Morse Skimmer
+   looks for `SDRRepeater.dll` in the registered SDR Console installation and
+   the default Program Files folder. For a custom installation, select the
+   DLL on the **Radio** tab. **Auto-detect** clears the override.
+   Start the radio and Data Repeater in SDR Console, then set
    the repeater host and TCP port in Morse Skimmer. The defaults are
    `127.0.0.1:50050` and local UDP port `50051`. Tune the radio in SDR Console.
    Set **Filter bandwidth** on the Radio tab to restrict the displayed and

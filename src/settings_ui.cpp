@@ -179,7 +179,7 @@ AppSettings readAppSettings(const wxConfigBase& c) {
     };
     const auto mode = c.ReadLong("/Receiver/Mode", 0);
     if (mode == static_cast<long>(ReceiverMode::SdrIq)) s.mode = ReceiverMode::SdrIq;
-    if (mode == static_cast<long>(ReceiverMode::SdrConsole) && sdrConsoleAvailable()) s.mode = ReceiverMode::SdrConsole;
+    if (mode == static_cast<long>(ReceiverMode::SdrConsole)) s.mode = ReceiverMode::SdrConsole;
     s.inputName = c.Read("/Receiver/InputName", "").ToStdWstring();
     const auto legacySource = c.ReadBool("/Receiver/DesktopAudio", false) ? AudioSource::Desktop : AudioSource::Recording;
     const auto source = c.ReadLong("/Receiver/AudioSource", static_cast<long>(legacySource));
@@ -199,6 +199,7 @@ AppSettings readAppSettings(const wxConfigBase& c) {
     s.sdrConsole.host = c.Read("/SdrConsole/Host", wxString(s.sdrConsole.host)).ToStdWstring();
     s.sdrConsole.port = integer("/SdrConsole/Port", s.sdrConsole.port, 1, 65535);
     s.sdrConsole.listener = integer("/SdrConsole/Listener", s.sdrConsole.listener, 1, 65535);
+    s.sdrConsole.dllPath = c.Read("/SdrConsole/DllPath", "").ToStdWstring();
     s.pitch = integer("/Receiver/Pitch", s.pitch, 100, 3000);
     s.filterBandwidth = integer("/Receiver/FilterBandwidth", 0, 0, 2900);
     if (s.filterBandwidth > 0 && s.filterBandwidth < 200) s.filterBandwidth = 200;
@@ -258,6 +259,7 @@ void writeAppSettings(wxConfigBase& c, const AppSettings& s) {
     c.Write("/SdrConsole/Host", wxString(s.sdrConsole.host));
     c.Write("/SdrConsole/Port", static_cast<long>(s.sdrConsole.port));
     c.Write("/SdrConsole/Listener", static_cast<long>(s.sdrConsole.listener));
+    c.Write("/SdrConsole/DllPath", wxString(s.sdrConsole.dllPath));
     const auto& o = s.operatorInfo;
     string("/Operator/Callsign", o.callsign);
     string("/Operator/Name", o.name);
@@ -312,9 +314,11 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
     Page radio(*book, "Radio");
     radio.section("Receiver");
     wxArrayString modes{"3 kHz radio", "SDR I/Q (IF)"};
-    const bool sdrConsole = sdrConsoleAvailable();
-    if (sdrConsole) modes.Add("SDRConsole V3");
-    auto* mode = radio.choice("Mode", modes, static_cast<int>(s.mode));
+    const bool sdrConsole = sdrConsoleBridgeAvailable();
+    bool consoleDetected = sdrConsoleAvailable(s.sdrConsole);
+    if (consoleDetected) modes.Add("SDRConsole V3");
+    const auto selectedMode = s.mode == ReceiverMode::SdrConsole && !consoleDetected ? ReceiverMode::SdrIq : s.mode;
+    auto* mode = radio.choice("Mode", modes, static_cast<int>(selectedMode));
     auto* pitch = radio.number("CW pitch (Hz)", s.pitch, 100, 3000);
     auto* bandwidth = radio.number("Filter bandwidth (Hz, 0 = full)", s.filterBandwidth, 0, 2900);
     auto* sideband = radio.choice("CW sideband", {"Upper", "Lower"}, s.lowerSideband ? 1 : 0);
@@ -326,7 +330,23 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
     wxSpinCtrl* consolePort = nullptr;
     wxSpinCtrl* consoleListener = nullptr;
     wxStaticText* consoleHint = nullptr;
+    wxPanel* consolePathRow = nullptr;
+    wxFilePickerCtrl* consolePath = nullptr;
+    wxButton* autoDetect = nullptr;
     if (sdrConsole) {
+        consolePathRow = new wxPanel(radio.parent());
+        auto* pathLayout = new wxBoxSizer(wxHORIZONTAL);
+        consolePathRow->SetSizer(pathLayout);
+        consolePath = new wxFilePickerCtrl(consolePathRow, wxID_ANY, wxString(s.sdrConsole.dllPath),
+                                           "Select SDRRepeater.dll", "SDRRepeater.dll|SDRRepeater.dll",
+                                           wxDefaultPosition, wxDefaultSize,
+                                           wxFLP_OPEN | wxFLP_FILE_MUST_EXIST | wxFLP_USE_TEXTCTRL);
+        consolePath->GetTextCtrl()->SetEditable(false);
+        consolePath->GetTextCtrl()->SetHint("Automatic");
+        pathLayout->Add(consolePath, 1, wxEXPAND);
+        autoDetect = new wxButton(consolePathRow, wxID_ANY, "Auto-detect");
+        pathLayout->Add(autoDetect, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, radio.window->FromDIP(6));
+        radio.row("SDRRepeater.dll", consolePathRow);
         consoleHost = radio.text("Data Repeater host", wxString(s.sdrConsole.host), 255);
         consolePort = radio.number("Data Repeater TCP port", s.sdrConsole.port, 1, 65535);
         consoleListener = radio.number("Local UDP listener port", s.sdrConsole.listener, 1, 65535);
@@ -485,6 +505,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
         radio.showRow(sideband, selected == ReceiverMode::Audio);
         radio.showRow(center, selected == ReceiverMode::SdrIq);
         centerHint->Show(selected == ReceiverMode::SdrIq);
+        radio.showRow(consolePathRow, console || !consoleDetected);
         radio.showRow(consoleHost, console);
         radio.showRow(consolePort, console);
         radio.showRow(consoleListener, console);
@@ -495,6 +516,27 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
         showCatBackend();
     };
     mode->Bind(wxEVT_CHOICE, [&](wxCommandEvent&) { showReceiverMode(); });
+    if (consolePath) {
+        const auto refreshConsoleMode = [&] {
+            auto settings = s.sdrConsole;
+            settings.dllPath = consolePath->GetPath().ToStdWstring();
+            const bool found = sdrConsoleAvailable(settings);
+            const int index = static_cast<int>(ReceiverMode::SdrConsole);
+            if (found && !consoleDetected) mode->Append("SDRConsole V3");
+            if (!found && consoleDetected) {
+                if (mode->GetSelection() == index) mode->SetSelection(static_cast<int>(ReceiverMode::SdrIq));
+                mode->Delete(index);
+            }
+            consoleDetected = found;
+            if (found) mode->SetSelection(index);
+            showReceiverMode();
+        };
+        consolePath->Bind(wxEVT_FILEPICKER_CHANGED, [refreshConsoleMode](wxFileDirPickerEvent&) { refreshConsoleMode(); });
+        autoDetect->Bind(wxEVT_BUTTON, [consolePath, refreshConsoleMode](wxCommandEvent&) {
+            consolePath->SetPath({});
+            refreshConsoleMode();
+        });
+    }
 
     Page misc(*book, "Misc");
     misc.section("Decoding");
@@ -631,6 +673,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
                 next.sdrConsole.host = consoleHost->GetValue().Trim().Trim(false).ToStdWstring();
                 next.sdrConsole.port = static_cast<unsigned short>(consolePort->GetValue());
                 next.sdrConsole.listener = static_cast<unsigned short>(consoleListener->GetValue());
+                next.sdrConsole.dllPath = consolePath->GetPath().ToStdWstring();
             }
             if (console && next.sdrConsole.host.empty()) {
                 book->SetSelection(0);

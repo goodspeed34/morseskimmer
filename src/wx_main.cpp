@@ -840,7 +840,7 @@ private:
                 return settings.inputName;
             };
             const auto consoleOptions = [](const SdrConsoleSettings& console) {
-                return std::tie(console.host, console.port, console.listener);
+                return std::tie(console.host, console.port, console.listener, console.dllPath);
             };
             const bool console = next.mode == ReceiverMode::SdrConsole;
             const bool audioChanged = next.mode != previous.mode || next.sampleRate != previous.sampleRate ||
