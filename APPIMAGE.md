@@ -7,9 +7,15 @@ build script from the repository root.
 tools/build-appimage-docker.sh
 ```
 
-The script writes `dist/MorseSkimmer-<version>-x86_64.AppImage`. The first run
-compiles wxWidgets and takes several minutes. Later runs reuse Docker's cached
-wxWidgets stage.
+The script writes `dist/MorseSkimmer-<version>-x86_64.AppImage`.
+
+It builds two images. The first, `morseskimmer-builder:22.04`, is the reusable
+environment: the toolchain, the compiled wxWidgets, and the packaging tools. It
+holds nothing that depends on the source, so it is built once and kept, and every
+later run reuses it. Only the first run compiles wxWidgets, and that run takes
+several minutes. The second image is the application, built on top of the first,
+and it is the disposable one. A rebuild after a source edit is therefore just the
+compile, `meson test`, and the linuxdeploy pass.
 
 ```sh
 ./dist/MorseSkimmer-*.AppImage
@@ -32,35 +38,52 @@ playback capture, the host needs PulseAudio or PipeWire with `pipewire-pulse`.
 - Use `--out-dir DIR` to choose where the AppImage is copied. The script runs
   the copy step with your user and group IDs so you own the output. It uses
   `sudo -n docker` if your user cannot reach the daemon directly.
+- Use `--rebuild-builder` to rebuild the builder image even though it already
+  exists, and `--no-cache` to rebuild every layer of both images. Neither is
+  needed after an ordinary source change.
 - Run `tools/build-appimage-docker.sh --help` for the remaining options.
 
-## What the Dockerfile does
+## What the Dockerfiles do
 
-[packaging/appimage.Dockerfile](packaging/appimage.Dockerfile) has two stages.
+[packaging/builder.Dockerfile](packaging/builder.Dockerfile) produces the
+reusable builder image and has two stages.
 
 1. **`wx`** uses Ubuntu 22.04 to target glibc 2.35. It verifies the wxWidgets
    3.2.9 source archive against its pinned SHA-256 and builds the GTK3 variant
    with OpenGL enabled. Ubuntu 22.04's packaged wxWidgets predates the version
    Morse Skimmer requires.
-2. **`build`** adds Meson 1.3.2, the audio and DSP development libraries, and
-   the packaging tools. It builds the release and runs `meson test`.
-   Meson fetches the libmorsedec revision pinned in
-   [the wrap file](subprojects/libmorsedec.wrap) when the source is absent
-   from `subprojects/libmorsedec`. The stage generates a PNG from the same
-   icon artwork as the Windows build and packages the binary with the
-   [desktop entry](packaging/morseskimmer.desktop), linuxdeploy, and its GTK
-   plugin. The completed AppImage is stored in `/artifacts` inside the image.
+2. **`builder`** adds Meson 1.3.2, the audio and DSP development libraries, and
+   the packaging tools, then fetches linuxdeploy and its GTK plugin. Fetching
+   those here rather than in the application image keeps a source edit from
+   sending the build back to GitHub for them.
 
-The version and checksum build arguments are at the top of the Dockerfile.
-When changing the wxWidgets version, update its SHA-256 as well. The bundle
-includes GTK, wxWidgets, FFTW, PortAudio, libcurl, the PulseAudio client
-library, and `libjack.so.0` for PortAudio. It uses the host's glibc, C++
-runtime, graphics stack, ALSA library, and audio server.
+[packaging/appimage.Dockerfile](packaging/appimage.Dockerfile) starts `FROM`
+that image and adds only the steps that need the source: it builds the release
+and runs `meson test`, generates a PNG from the same icon artwork as the Windows
+build, and packages the binary with the
+[desktop entry](packaging/morseskimmer.desktop), linuxdeploy, and its GTK
+plugin. The completed AppImage is stored in `/artifacts` inside the image.
+
+Meson fetches the libmorsedec revision pinned in
+[the wrap file](subprojects/libmorsedec.wrap) when the source is absent from
+`subprojects/libmorsedec`; pass `--proxy` if the build host needs one to reach
+GitHub for that.
+
+The version and checksum build arguments are at the top of
+[packaging/builder.Dockerfile](packaging/builder.Dockerfile). When changing the
+wxWidgets version, update its SHA-256 as well, and rebuild the builder with
+`--rebuild-builder`. The bundle includes GTK, wxWidgets, FFTW, PortAudio,
+libcurl, the PulseAudio client library, and `libjack.so.0` for PortAudio. It
+uses the host's glibc, C++ runtime, graphics stack, ALSA library, and audio
+server.
 
 These Docker commands perform the same build and copy steps.
 
 ```sh
-docker build -f packaging/appimage.Dockerfile -t morseskimmer-appimage .
+docker build -f packaging/builder.Dockerfile -t morseskimmer-builder:22.04 .
+docker build -f packaging/appimage.Dockerfile \
+  --build-arg BUILDER_IMAGE=morseskimmer-builder:22.04 \
+  -t morseskimmer-appimage .
 mkdir -p dist
 docker run --rm --user "$(id -u):$(id -g)" \
   --volume "$PWD/dist:/out" morseskimmer-appimage
