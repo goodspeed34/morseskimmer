@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "settings_ui.h"
+#include "message_box.h"
 
 #include <wx/wx.h>
 #include <wx/confbase.h>
@@ -646,7 +647,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
             callsUpdated();
             refreshScpTime();
         } catch (const std::exception& error) {
-            wxMessageBox(wxString::FromUTF8(error.what()), "Super Check Partial", wxOK | wxICON_WARNING, &dialog);
+            wxMessageBox(wxString::FromUTF8(error.what()), "Super Check Partial", wxOK | messageIcon(wxICON_WARNING), &dialog);
         }
     });
     calls.section("Callsign colors");
@@ -727,7 +728,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
             apply(std::move(next));
             return;
         } catch (const std::exception& e) {
-            wxMessageBox(wxString::FromUTF8(e.what()), "Settings", wxOK | wxICON_WARNING, &dialog);
+            wxMessageBox(wxString::FromUTF8(e.what()), "Settings", wxOK | messageIcon(wxICON_WARNING), &dialog);
         }
     }
 }

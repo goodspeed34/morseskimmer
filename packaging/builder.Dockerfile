@@ -108,14 +108,21 @@ ARG https_proxy
 # patchelf and file for linuxdeploy itself, squashfs-tools to build the image,
 # dpkg-dev for dpkg-architecture, libgdk-pixbuf2.0-bin for
 # gdk-pixbuf-query-loaders, libgtk-3-bin for gtk-query-immodules-3.0,
-# libglib2.0-bin for glib-compile-schemas and gsettings, librsvg2-common so the
-# SVG loader is present to be bundled.
+# libglib2.0-bin for glib-compile-schemas and gsettings.
+#
+# librsvg2-common is deliberately not installed, and neither is librsvg2-2 with
+# it. The GTK plugin bundles librsvg and the whole gdk-pixbuf loader directory
+# unconditionally, and the SVG loader pulls a chain that dwarfs the application:
+# librsvg needs libxml2, libxml2 needs libicuuc, and libicuuc needs libicudata,
+# which alone is 9 MB of locale tables -- around 38% of the packaged image, for
+# an SVG decoder nothing here loads. Only adwaita-icon-theme Recommends it, and
+# --no-install-recommends ignores that; the theme ships PNG icons too, which is
+# what GTK falls back to.
 RUN apt-get update \
  && apt-get install --yes --no-install-recommends \
       dpkg-dev file git ninja-build patchelf pkg-config python3-pip squashfs-tools \
       libcairo2-dev libcurl4-openssl-dev libfftw3-dev libpulse-dev portaudio19-dev \
       libgdk-pixbuf2.0-bin libglib2.0-bin libgtk-3-bin gtk-update-icon-cache \
-      librsvg2-common \
  && rm -rf /var/lib/apt/lists/*
 
 # Ubuntu 22.04 packages meson 0.61 and meson.build requires 0.63.

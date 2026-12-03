@@ -1,6 +1,13 @@
 project('Morse Skimmer', 'c', 'cpp', version: '0.3.0-dev.2', license: 'GPL-3.0-or-later',
         meson_version: '>=0.63', default_options: ['cpp_std=c++17', 'warning_level=3'])
 
+# The AppImage bundles no SVG decoder, so its message dialogs ask for no icon
+# rather than let GTK draw a broken-image placeholder. src/message_box.h holds
+# the choice; every other platform keeps the stock icon.
+if get_option('appimage')
+  add_project_arguments('-DMS_APPIMAGE', language: ['c', 'cpp'])
+endif
+
 cpp = meson.get_compiler('cpp')
 windows = host_machine.system() == 'windows'
 decoder = subproject('libmorsedec',

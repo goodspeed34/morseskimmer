@@ -1,2 +1,4 @@
 option('wx_prefix', type: 'string',
        description: 'Path to the Windows static wxWidgets 3.2 MINGW64 SDK')
+option('appimage', type: 'boolean', value: false,
+       description: 'Suppress message-dialog icons, which the AppImage cannot render')

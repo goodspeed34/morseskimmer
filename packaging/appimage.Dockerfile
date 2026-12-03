@@ -23,7 +23,7 @@ COPY . /src/
 
 # The application and libmorsedec keep meson's release -O3: they carry the
 # decoding DSP, so the size optimization stays confined to wx.
-RUN meson setup build --buildtype=release \
+RUN meson setup build --buildtype=release -Dappimage=true \
  && meson compile -C build MorseSkimmer \
  && meson test -C build --print-errorlogs
 
@@ -40,19 +40,29 @@ RUN python3 tools/render_icons.py --png /tmp/morseskimmer.png --size 256
 # has no reason to provide it. The excludelist assumes the host's own PortAudio,
 # which host packaging would have given the dependency.
 RUN set -eux; \
-    version="$(meson introspect build --projectinfo | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"; \
     jack="$(ldconfig -p | awk '/libjack\.so\.0 .*=>/ { print $NF; exit }')"; \
     test -n "$jack"; \
     export APPIMAGE_EXTRACT_AND_RUN=1; \
-    export LINUXDEPLOY_OUTPUT_VERSION="$version"; \
-    export OUTPUT="MorseSkimmer-${version}-x86_64.AppImage"; \
-    mkdir -p /artifacts; \
     linuxdeploy --appdir AppDir --plugin gtk \
       --executable build/MorseSkimmer \
       --desktop-file packaging/morseskimmer.desktop \
       --icon-file /tmp/morseskimmer.png \
-      --library "$jack" \
-      --output appimage; \
+      --library "$jack"
+
+# The GTK plugin copies the GObject-introspection typelibs wholesale, and they
+# are of no use here: they exist for the language bindings, and a C++ program
+# loads none of them. Drop them before the AppDir is packaged.
+RUN rm -rf AppDir/usr/lib/girepository-1.0
+
+# Packaging runs as its own linuxdeploy pass, without --plugin, so the typelibs
+# are not deployed again.
+RUN set -eux; \
+    version="$(meson introspect build --projectinfo | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"; \
+    export APPIMAGE_EXTRACT_AND_RUN=1; \
+    export LINUXDEPLOY_OUTPUT_VERSION="$version"; \
+    export OUTPUT="MorseSkimmer-${version}-x86_64.AppImage"; \
+    mkdir -p /artifacts; \
+    linuxdeploy --appdir AppDir --output appimage; \
     mv "$OUTPUT" /artifacts/; \
     rm -rf AppDir
 

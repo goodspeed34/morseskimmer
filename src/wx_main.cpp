@@ -5,6 +5,7 @@
 #include "radio.h"
 #include "settings_ui.h"
 #include "licenses.h"
+#include "message_box.h"
 #include "version.h"
 #include "wx_canvas_colors.h"
 
@@ -1128,7 +1129,7 @@ private:
                     throw std::runtime_error("Enter a positive frequency in hertz, up to 100 GHz.");
                 if (settings_.radio.backend != RadioBackend::OmniRig ||
                     wxMessageBox("OmniRig will tune in simplex mode. Continue?", "Tune with OmniRig",
-                                 wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this) == wxYES)
+                                 wxYES_NO | wxNO_DEFAULT | messageIcon(wxICON_QUESTION), this) == wxYES)
                     request(hz);
                 break;
             }
@@ -1147,16 +1148,19 @@ private:
                 break;
             case Licenses: showLicenses(this); break;
             case wxID_ABOUT:
+                // The zero asks for no icon of its own: wx supplies an information
+                // icon by default, and messageIcon turns that into wxICON_NONE for
+                // the AppImage, whose GTK cannot draw it.
                 wxMessageBox(wxString::FromUTF8(
                                  "Morse Skimmer " MS_VERSION "\n"
                                  "Copyright © 2026 Gong BI1XJT <BI1XJT@rad1o.cn>\n"
                                  "GPL-3.0-or-later · CW decoding by libmorsedec"),
-                             "About Morse Skimmer", wxOK, this);
+                             "About Morse Skimmer", wxOK | messageIcon(0), this);
                 break;
             default: return;
             }
         } catch (const std::exception& error) {
-            wxMessageBox(wxString::FromUTF8(error.what()), "Morse Skimmer", wxOK | wxICON_WARNING, this);
+            wxMessageBox(wxString::FromUTF8(error.what()), "Morse Skimmer", wxOK | messageIcon(wxICON_WARNING), this);
         }
         status();
         updateView(chart_->GetClientSize().x, chart_->GetClientSize().y);
@@ -1201,7 +1205,7 @@ private:
             receiver_.stop();
             updateChannels({});
             status();
-            wxMessageBox(wxString::FromUTF8(error.what()), "Audio input", wxOK | wxICON_WARNING, this);
+            wxMessageBox(wxString::FromUTF8(error.what()), "Audio input", wxOK | messageIcon(wxICON_WARNING), this);
         }
         if (pending_.valid() && pending_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             const auto previousOrigin = rfOrigin();
@@ -1221,7 +1225,7 @@ private:
                         catch (const std::exception&) { receiver_.stop(); updateChannels({}); }
                     }
                     if (!quietRadioRequest_)
-                        wxMessageBox(wxString::FromUTF8(error.what()), "CAT control", wxOK | wxICON_WARNING, this);
+                        wxMessageBox(wxString::FromUTF8(error.what()), "CAT control", wxOK | messageIcon(wxICON_WARNING), this);
                     if (!automaticRead_) message_ = "Radio request failed";
                 }
             }
@@ -1287,7 +1291,7 @@ public:
             frame->Show();
             return true;
         } catch (const std::exception& error) {
-            wxMessageBox(wxString::FromUTF8(error.what()), "Morse Skimmer", wxOK | wxICON_ERROR);
+            wxMessageBox(wxString::FromUTF8(error.what()), "Morse Skimmer", wxOK | messageIcon(wxICON_ERROR));
             return false;
         }
     }
