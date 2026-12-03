@@ -1,8 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Render original Windows icons using a 24-unit drawing grid."""
+"""Render original Windows icons using a 24-unit drawing grid.
+
+Run without arguments to rewrite the .ico files in src/icons. Pass
+``--png PATH [--size N]`` to write the application icon as a PNG instead,
+which is what the Linux AppImage build does.
+"""
 
 from pathlib import Path
 import struct
+import sys
+import zlib
 
 
 INK = 0x34485C
@@ -69,6 +76,29 @@ def pixels(size, layers):
     return header + image + mask
 
 
+def png_bytes(size, layers):
+    """Encode the same drawing as an RGBA PNG, standard library only."""
+    bitmap = pixels(size, layers)
+    image = bitmap[40:40 + size * size * 4]
+    rows = []
+    for y in range(size):
+        row = bytearray()
+        for x in range(size):
+            blue, green, red, alpha = image[(y * size + x) * 4:(y * size + x) * 4 + 4]
+            row += bytes((red, green, blue, alpha))
+        rows.append(bytes(row))
+    rows.reverse()  # the bitmap is stored bottom-up, PNG is top-down
+
+    def chunk(tag, payload):
+        return (struct.pack(">I", len(payload)) + tag + payload
+                + struct.pack(">I", zlib.crc32(tag + payload)))
+
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(b"".join(b"\0" + row for row in rows), 9))
+            + chunk(b"IEND", b""))
+
+
 def write_icon(path, sizes, layers):
     offset = 6 + 16 * len(sizes)
     directory = bytearray(struct.pack("<HHH", 0, 1, len(sizes)))
@@ -83,8 +113,23 @@ def write_icon(path, sizes, layers):
 
 
 def main():
+    png_path = None
+    png_size = 256
+    arguments = sys.argv[1:]
+    while arguments:
+        argument = arguments.pop(0)
+        if argument == "--png":
+            if not arguments:
+                raise SystemExit("--png needs an output path")
+            png_path = arguments.pop(0)
+        elif argument == "--size":
+            if not arguments:
+                raise SystemExit("--size needs a pixel count")
+            png_size = int(arguments.pop(0))
+        else:
+            raise SystemExit("unknown option: " + argument)
+
     folder = Path(__file__).resolve().parents[1] / "src" / "icons"
-    folder.mkdir(exist_ok=True)
     frame = polygon(0x12283B, [(5, 1), (19, 1), (23, 5), (23, 19), (19, 23),
                                (5, 23), (1, 19), (1, 5)])
     app = [frame,
@@ -92,6 +137,11 @@ def main():
            stroke(0x39546B, 0.8, [(4, 16), (20, 16)]),
            stroke(0x5CDEC3, 2.0, [(5, 13), (8, 13), (10, 6), (13, 18), (16, 10), (19, 10)]),
            rectangle(0xFFC370, 17, 16, 3, 2)]
+    if png_path:
+        Path(png_path).write_bytes(png_bytes(png_size, app))
+        return
+
+    folder.mkdir(exist_ok=True)
     write_icon(folder / "app.ico", (16, 24, 32, 48, 64, 128, 256), app)
     glyphs = {
         "start": [polygon(TEAL, [(6, 3), (21, 12), (6, 21)])],

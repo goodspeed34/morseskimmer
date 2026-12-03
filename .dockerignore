@@ -1,0 +1,16 @@
+# Keep the build context to what the image uses. If libmorsedec is already
+# present in subprojects/, Meson can use that copy.
+.git
+build/
+build-*/
+dist/
+*.AppImage
+__pycache__/
+
+# Documentation is not compiled, and keeping it out means an edit to it does not
+# invalidate the layer that builds the project.
+/APPIMAGE.md
+/AUDIT.md
+/CHANGELOG.md
+/README.md
+/THIRD-PARTY.md

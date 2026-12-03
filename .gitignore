@@ -1,4 +1,5 @@
 /build*
+/dist/
 /.libmorse-build-source/
 /subprojects/packagecache/
 /subprojects/libmorsedec/

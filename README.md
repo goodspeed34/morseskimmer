@@ -13,6 +13,19 @@ libraries into the executable and uses the OpenGL implementation provided by
 the system or display driver. The PE targets Windows 7 SP1 and later. Windows 7
 runtime compatibility remains unverified.
 
+## Build the Linux AppImage
+
+On x86-64 Linux with Docker available, run the build script from the
+repository root.
+
+```sh
+tools/build-appimage-docker.sh
+```
+
+The script builds and tests Morse Skimmer in an Ubuntu 22.04 container and
+writes the AppImage to `dist/`. See [the AppImage build guide](APPIMAGE.md) for
+proxy settings, Dockerfile stages, and verification steps.
+
 ## Build
 
 Use the MSYS2 **MINGW64** shell on Windows. The static wxWidgets libraries,

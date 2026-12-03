@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Morse Skimmer
+GenericName=CW Receiver and Skimmer
+Comment=Decode multiple CW signals from receiver audio or SoftRock I/Q
+Exec=MorseSkimmer
+Icon=morseskimmer
+Terminal=false
+Categories=AudioVideo;Audio;HamRadio;
+Keywords=CW;Morse;Skimmer;I/Q;SDR;Amateur;
+StartupNotify=true
+StartupWMClass=Morse Skimmer
