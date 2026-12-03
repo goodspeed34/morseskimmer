@@ -1,0 +1,293 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "../src/cairo_display.h"
+
+#include <cmath>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+
+namespace {
+constexpr int width = 760;
+constexpr int height = 520;
+
+void check(bool condition, const char* message) {
+    if (!condition) throw std::runtime_error(message);
+}
+
+struct Canvas {
+    std::unique_ptr<cairo_surface_t, decltype(&cairo_surface_destroy)> image{
+        cairo_image_surface_create(CAIRO_FORMAT_RGB24, width, height), cairo_surface_destroy};
+    std::unique_ptr<cairo_t, decltype(&cairo_destroy)> painter{cairo_create(image.get()), cairo_destroy};
+
+    std::uint32_t pixel(int x, int y) const {
+        cairo_surface_flush(image.get());
+        const auto* row = cairo_image_surface_get_data(image.get()) + y * cairo_image_surface_get_stride(image.get());
+        return reinterpret_cast<const std::uint32_t*>(row)[x] & 0xffffff;
+    }
+};
+
+void checkFixedWidth(const Canvas& canvas, const char* message) {
+    cairo_text_extents_t narrow{}, wide{};
+    cairo_text_extents(canvas.painter.get(), "iiii", &narrow);
+    cairo_text_extents(canvas.painter.get(), "WWWW", &wide);
+    check(narrow.x_advance > 0 && std::abs(narrow.x_advance - wide.x_advance) < 0.01, message);
+}
+
+void verifyCanvasColors(const SignalDisplay& display, ReceiverBand band, BandmapLayout layout) {
+    for (const auto colors : {CanvasColors{0x222426, 0xf2f0ee, 0x9acaff},
+                              CanvasColors{0xf5f3f1, 0x262424, 0x295482}}) {
+        Canvas overlay;
+        display.paintOverlay(overlay.painter.get(), layout, band, {}, 0, true, {}, colors);
+        const int y = layout.frequency.top + 12;
+        check(overlay.pixel(layout.scaleRight - 1, y) == colors.background,
+              "The frequency scale ignored the canvas background.");
+        check(overlay.pixel(layout.scaleRight + 1, y) == colors.background,
+              "The bandmap ignored the canvas background.");
+
+        Canvas scope;
+        cairo_set_antialias(scope.painter.get(), CAIRO_ANTIALIAS_NONE);
+        Receiver::Spectrum spectrum{};
+        spectrum.fill(0.5f);
+        paintBandScope(scope.painter.get(), width, height, band, spectrum, std::nullopt, true, colors);
+        const int traceY = (8 + height - 24) / 2;
+        check(scope.pixel(30, traceY) == colors.foreground || scope.pixel(30, traceY - 1) == colors.foreground,
+              "The spectrum trace ignored the canvas foreground.");
+    }
+}
+
+void verifyLabels() {
+    std::vector<morsedec_character> characters;
+    auto append = [&](std::string_view word, morsedec_word_type type, bool lowSnr = false) {
+        for (std::size_t i = 0; i < word.size(); ++i)
+            characters.push_back({static_cast<unsigned char>(word[i]), type, characters.size(), lowSnr, 0,
+                                  i + 1 == word.size()});
+    };
+    append("CQ", MORSEDEC_WORD_DICTIONARY);
+    append("DE", MORSEDEC_WORD_DICTIONARY);
+    append("W1AW", MORSEDEC_WORD_CALLSIGN);
+    append("K1ABC", MORSEDEC_WORD_CALLSIGN);
+    append("N0ABC", MORSEDEC_WORD_CALLSIGN);
+    append("N0ABC", MORSEDEC_WORD_CALLSIGN, true);
+    append("W1AW", MORSEDEC_WORD_CALLSIGN);
+    append("VE3XYZ", MORSEDEC_WORD_CALLSIGN);
+    append("K3ABC", MORSEDEC_WORD_PROVISIONAL);
+    append("5NN", MORSEDEC_WORD_REPORT);
+    Channel channel{};
+    decodeChannelText(channel, characters.data(), characters.size());
+    check(channel.verifiedCalls == L"CQ W1AW", "Verification accepted an unrepeated or weak call.");
+    check(channel.allCalls == L"VE3XYZ CQ W1AW N0ABC", "All Calls did not retain the three latest distinct calls.");
+    check(channel.text == L"CQ DE W1AW K1ABC N0ABC N0ABC W1AW VE3XYZ K3ABC 5NN ",
+          "Raw Text lost decoded characters.");
+    const std::vector<CallsignSpan> spans{{6, 4}, {11, 5}, {17, 5}, {23, 5}, {29, 4}, {34, 6}};
+    check(channel.callsignSpans == spans, "Callsign spans did not match the classified occurrences.");
+    check(channel.report, "The 5NN report was not recognized.");
+    characters.clear();
+    append("DE", MORSEDEC_WORD_DICTIONARY);
+    append("K1ABC", MORSEDEC_WORD_CALLSIGN);
+    Channel ownCall{};
+    decodeChannelText(ownCall, characters.data(), characters.size());
+    check(ownCall.decodedCalls.size() == 1 && ownCall.decodedCalls.front().de && !ownCall.decodedCalls.front().cq,
+          "An own-station DE call was not distinguished from a CQ.");
+}
+
+void verifyScrollingCaption(const SignalDisplay& display, ReceiverBand band, BandmapLayout layout,
+                            bool showReports) {
+    Channel channel{};
+    channel.hz = 800;
+    channel.report = true;
+    const auto y = layout.frequency.yAt(channel.hz);
+    const std::wstring prefix(36, L'W');
+    Canvas before, after;
+    channel.text = prefix + L" END";
+    display.paintOverlay(before.painter.get(), layout, band, {channel}, 0, true,
+                         {BandmapLabelMode::RawText, showReports});
+    channel.text = prefix + L" NOW";
+    display.paintOverlay(after.painter.get(), layout, band, {channel}, 0, true,
+                         {BandmapLabelMode::RawText, showReports});
+
+    bool showedNewText = false;
+    for (int row = y - 8; row <= y + 8; ++row) {
+        for (int x = layout.scaleRight + 52; x < layout.right - 12; ++x) {
+            if (before.pixel(x, row) != after.pixel(x, row)) showedNewText = true;
+        }
+        for (int x = layout.right - 12; x < layout.right; ++x) {
+            check(before.pixel(x, row) == 0xf8fafa && after.pixel(x, row) == 0xf8fafa,
+                  "Scrolling decoded text filled the right margin.");
+        }
+    }
+    check(showedNewText, "Scrolling hid the newest decoded text.");
+}
+
+void verifyCaptionFont(const SignalDisplay& display, ReceiverBand band, BandmapLayout layout) {
+    Channel channel{};
+    channel.hz = 800;
+    const int y = layout.frequency.yAt(channel.hz);
+    const auto captionEnd = [&](const wchar_t* caption) {
+        Canvas canvas;
+        channel.text = caption;
+        display.paintOverlay(canvas.painter.get(), layout, band, {channel}, 0, true,
+                             {BandmapLabelMode::RawText});
+        for (int x = layout.right - 1; x >= layout.scaleRight + 22; --x) {
+            for (int row = y - 8; row <= y + 8; ++row) {
+                if (canvas.pixel(x, row) != 0xf8fafa) return x;
+            }
+        }
+        return -1;
+    };
+    const int end = captionEnd(L"iiii X");
+    check(end >= 0 && end == captionEnd(L"WWWW X"), "Decoded text glyphs have different advances.");
+}
+
+void verifyCallsignHighlight(const SignalDisplay& display, ReceiverBand band, BandmapLayout layout) {
+    Channel channel{};
+    channel.hz = 800;
+    channel.text = std::wstring(36, L'W') + L" W1AW TEST";
+    Canvas plain, colored;
+    const BandmapLabelOptions options{BandmapLabelMode::RawText};
+    display.paintOverlay(plain.painter.get(), layout, band, {channel}, 0, true, options);
+    channel.callsignSpans = {{37, 4}};
+    display.paintOverlay(colored.painter.get(), layout, band, {channel}, 0, true, options);
+    const int y = layout.frequency.yAt(channel.hz);
+    bool highlighted = false;
+    bool plainText = false;
+    for (int row = y - 8; row <= y + 8; ++row) {
+        for (int x = layout.scaleRight + 22; x < layout.right - 14; ++x) {
+            const auto original = plain.pixel(x, row);
+            const auto tint = colored.pixel(x, row);
+            highlighted |= original != tint;
+            plainText |= original == tint && original != 0xf8fafa;
+        }
+    }
+    check(highlighted && plainText, "The clipped Raw Text caption did not color only the callsign.");
+}
+
+void verifyNearbySignals(const SignalDisplay& display, ReceiverBand band, BandmapLayout layout) {
+    // The two carriers from the reported recording round to rows four pixels apart.
+    const std::vector<Channel> channels{
+        {1, 430, 16, L"YU1UA I YU1UA", L"", L"", L"", L"", false, MORSEDEC_STATE_DECODING},
+        {2, 461, 33, L"JA0BJY 5NN TT5 TU ? ? ?", L"", L"", L"", L"", false, MORSEDEC_STATE_DECODING},
+    };
+    const BandmapLabelOptions options{BandmapLabelMode::RawText};
+    const auto positions = placeBandmapLabels(layout, channels, 0, options);
+    check(positions.size() == 2, "A nearby decoder hid an independent decoded caption.");
+    check(positions[0].channelIndex == 1 && positions[1].channelIndex == 0 &&
+              positions[0].markerY == layout.frequency.yAt(461) &&
+              positions[1].markerY == layout.frequency.yAt(430),
+          "The nearby captions lost their frequency anchors.");
+    check(positions[1].labelY - positions[0].labelY >= 17, "Nearby captions overlap.");
+    const auto selected = placeBandmapLabels(layout, channels, 2, options);
+    check(selected.size() == 2 && selected[0].labelY == selected[0].markerY,
+          "Selection hid a nearby caption or moved the selected caption off its marker.");
+
+    Canvas canvas;
+    display.paintOverlay(canvas.painter.get(), layout, band, channels, 0, true, options);
+    for (const auto& row : positions) {
+        bool textVisible = false;
+        for (int x = layout.labelLeft(); x < layout.labelRight(); ++x) {
+            for (int y = row.labelY - 6; y < row.labelY + 6; ++y)
+                textVisible |= canvas.pixel(x, y) != 0xf8fafa;
+        }
+        check(textVisible, "A placed caption was not rendered.");
+    }
+}
+
+void verify() {
+    verifyLabels();
+    SignalDisplay display;
+    display.configure({});
+    const auto band = receiverBand(ReceiverMode::Audio);
+    Receiver::Spectrum keyed{};
+    const auto bin = (800 - band.low) * (keyed.size() - 1) / (band.high - band.low);
+    for (auto i = bin - 5; i <= bin + 5; ++i) keyed[i] = 1.0f;
+    Receiver::Spectrum silence{};
+    for (int i = 0; i < 1630; ++i) display.append(i % 16 < 8 ? keyed : silence);
+    const std::vector<Channel> channels = {
+        {1, 800, 20, L"N0ABC TEST 5NN", L"N0ABC", L"", L"N0ABC", L"", true, MORSEDEC_STATE_PAUSE},
+        {2, 1200, 20, L"CQ K1ABC", L"K1ABC", L"CQ K1ABC", L"CQ K1ABC", L"", false, MORSEDEC_STATE_DECODING},
+        {3, 1500, 20, L"Locked", L"", L"", L"", L"", false, MORSEDEC_STATE_LOCKED_PAUSE},
+        {4, 1700, 20, L"Locked", L"", L"", L"", L"", false, MORSEDEC_STATE_LOCKED_DECODING},
+        {5, 1850, 20, L"Acquiring", L"", L"", L"", L"", false, MORSEDEC_STATE_NONE},
+    };
+    Canvas small, large, selected, all, raw, reports;
+    const BandmapLayout compact{0, 330, 390, 630, {0, 230, 200, 8}};
+    const BandmapLayout expanded{0, 500, 560, 750, {0, 400, 200, 8}};
+    const BandmapLayout narrowLabels{0, 330, 390, 526, {0, 230, 200, 8}};
+    verifyScrollingCaption(display, band, narrowLabels, false);
+    verifyScrollingCaption(display, band, compact, true);
+    verifyCaptionFont(display, band, compact);
+    verifyCanvasColors(display, band, compact);
+    verifyCallsignHighlight(display, band, narrowLabels);
+    verifyNearbySignals(display, band, compact);
+    const FrequencyView iq{0, 230, -3840, 32};
+    const auto& f = compact.frequency;
+    check(cairo_status(small.painter.get()) == CAIRO_STATUS_SUCCESS, "Could not allocate the Cairo surface.");
+    check(f.yAt(800) - f.yAt(1200) == 50, "Mono frequency scale is incorrect.");
+    check(expanded.frequency.yAt(800) - expanded.frequency.yAt(1200) == 50, "Resize changed the frequency scale.");
+    check(iq.yAt(-3200) - iq.yAt(0) == 100 && iq.hzAt(iq.yAt(-3200)) == -3200,
+          "Signed I/Q viewport mapping is incorrect.");
+    display.paintOverlay(small.painter.get(), compact, band, channels, 0, true);
+    checkFixedWidth(small, "The waterfall frequency ruler is not monospace.");
+    Canvas idle;
+    SignalDisplay empty;
+    empty.paintOverlay(idle.painter.get(), compact, band, {}, 0, false);
+    checkFixedWidth(idle, "The waterfall startup prompt is not monospace.");
+    display.paintOverlay(large.painter.get(), expanded, band, channels, 0, true);
+    display.paintOverlay(selected.painter.get(), compact, band, channels, 1, true);
+    display.paintOverlay(all.painter.get(), compact, band, channels, 0, true, {BandmapLabelMode::AllCalls});
+    display.paintOverlay(raw.painter.get(), compact, band, channels, 0, true, {BandmapLabelMode::RawText});
+    display.paintOverlay(reports.painter.get(), compact, band, channels, 0, true,
+                         {BandmapLabelMode::VerifiedCalls, true});
+    const auto hasLabel = [&](const Canvas& canvas) {
+        for (int x = 413; x < 520; ++x)
+            for (int y = f.yAt(800) - 6; y <= f.yAt(800) + 5; ++y)
+                if (canvas.pixel(x, y) != 0xf8fafa) return true;
+        return false;
+    };
+    check(!hasLabel(small), "Verified Calls displayed a single occurrence or a hidden report.");
+    check(hasLabel(all) && hasLabel(raw), "All Calls and Raw Text need to show the decoded label.");
+    check(reports.pixel(412, f.yAt(800) - 6) == 0xf3dbe8, "The 599 badge did not appear.");
+    check(small.pixel(100, f.yAt(1000)) == 0, "A ruler tick crossed the waterfall.");
+    check(small.pixel(333, f.yAt(1000)) != small.pixel(333, f.yAt(1000) + 2),
+          "The major ruler tick is missing.");
+    check(small.pixel(402, f.yAt(800)) == 0x677783, "Paused state uses the wrong marker.");
+    check(large.pixel(572, expanded.frequency.yAt(800)) == 0x677783, "Resize moved the decoder off its frequency row.");
+    check(small.pixel(402, f.yAt(1200)) == 0x008365, "Decoding state uses the wrong marker.");
+    check(small.pixel(402, f.yAt(1500)) == 0x77549e, "Locked pause uses the wrong marker.");
+    check(small.pixel(402, f.yAt(1700)) == 0x2869b1, "Locked decoding uses the wrong marker.");
+    check(small.pixel(402, f.yAt(1850)) == 0x9a6400, "Acquisition uses the wrong marker.");
+    check(selected.pixel(402, f.yAt(800)) == 0x677783, "Selection masked the decoder's current state.");
+    check(selected.pixel(100, f.yAt(800)) == 0xffc167, "Selection is out of alignment.");
+    const auto sample = [&](BandmapLayout layout, int ago) {
+        const int x = layout.waterfallRight - ago;
+        for (auto span : display.historySpans(layout.left, layout.waterfallRight)) {
+            if (x < span.x || x >= span.x + span.count) continue;
+            const int row = SignalDisplay::rows - 1 - static_cast<int>(bin);
+            return display.pixels()[row * SignalDisplay::columns + span.first + x - span.x];
+        }
+        throw std::runtime_error("The selected age fell outside the waterfall history.");
+    };
+    bool alternating = false;
+    for (int ago = 5; ago <= 34; ++ago) {
+        const auto signal = sample(compact, ago);
+        check(sample(expanded, ago).green == signal.green,
+              "Resize stretched the waterfall's time scale.");
+        if (signal.green != sample(compact, ago + 8).green) {
+            alternating = true;
+            check(signal.green == waterfallBackground.green || (signal.green > 240 && signal.red < 80),
+                  "The default palette no longer produces bright cyan signals.");
+        }
+    }
+    check(alternating, "The historical CW bursts did not render at the decoder frequency.");
+    for (int x = 413; x < 520; ++x)
+        check(small.pixel(x, f.yAt(800)) == 0xf8fafa, "Unconfirmed text expanded without a click.");
+}
+}
+
+int main() {
+    try {
+        verify();
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

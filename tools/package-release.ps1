@@ -19,8 +19,6 @@ if ((Get-Content -Raw -LiteralPath (Join-Path $root 'meson.build')) -notmatch
 
 $files = [ordered]@{
     'MorseSkimmer.exe' = $program.FullName
-    'libfftw3f-3.dll' = Join-Path $build 'libfftw3f-3.dll'
-    'libwinpthread-1.dll' = Join-Path $build 'libwinpthread-1.dll'
     'README.md' = Join-Path $root 'README.md'
     'CHANGELOG.md' = Join-Path $root 'CHANGELOG.md'
     'LICENSE' = Join-Path $root 'LICENSE'

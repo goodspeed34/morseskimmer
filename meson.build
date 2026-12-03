@@ -1,36 +1,79 @@
-project('Morse Skimmer', 'c', 'cpp', version: '0.2.0', license: 'GPL-3.0-or-later',
+project('Morse Skimmer', 'c', 'cpp', version: '0.3.0-dev.2', license: 'GPL-3.0-or-later',
         meson_version: '>=0.63', default_options: ['cpp_std=c++17', 'warning_level=3'])
 
-if host_machine.system() != 'windows'
-  error('Morse Skimmer requires Windows.')
-endif
-
 cpp = meson.get_compiler('cpp')
-windows = import('windows')
+windows = host_machine.system() == 'windows'
 decoder = subproject('libmorsedec',
                      default_options: ['tools=disabled', 'parallel=disabled', 'default_library=static'])
 version = configuration_data()
 version.set('PROJECT_VERSION', meson.project_version())
-parts = meson.project_version().split('.')
+parts = meson.project_version().split('-')[0].split('.')
 version.set('PROJECT_VERSION_MAJOR', parts[0])
 version.set('PROJECT_VERSION_MINOR', parts[1])
 version.set('PROJECT_VERSION_PATCH', parts[2])
 configure_file(input: 'src/version.h.in', output: 'version.h', configuration: version)
-resources = windows.compile_resources('src/resources.rc',
-    include_directories: include_directories('.', 'src'),
-    depend_files: files('src/morseskimmer.manifest', 'src/icons/app.ico', 'src/icons/start.ico',
-        'src/icons/stop.ico', 'src/icons/scope.ico', 'src/icons/calls.ico', 'src/icons/blind.ico',
-        'src/icons/waterfall.ico', 'src/icons/radio.ico', 'src/icons/read.ico', 'src/icons/tune.ico',
-        'src/icons/clear.ico'))
-winlibs = []
-foreach name : ['comctl32', 'winmm', 'ws2_32', 'winhttp', 'shell32', 'gdi32', 'gdiplus', 'ole32', 'oleaut32', 'uuid']
-  winlibs += cpp.find_library(name)
-endforeach
+cairo = dependency('cairo', static: windows)
+if windows
+  cairo = declare_dependency(dependencies: [cairo, cpp.find_library('iconv', static: true)])
+endif
+audio = dependency('portaudio-2.0', static: windows)
+sources = files('src/wx_main.cpp', 'src/receiver.cpp', 'src/cairo_display.cpp', 'src/gl_waterfall.cpp',
+                'src/bandmap_labels.cpp', 'src/settings.cpp', 'src/settings_ui.cpp', 'src/network.cpp',
+                'src/desktop_audio.cpp')
+deps = [decoder.get_variable('morsedec_dep'), cairo, audio, dependency('threads')]
+args = []
+link_args = []
+subsystem = 'console'
 
-executable('MorseSkimmer', 'src/main.cpp', 'src/radio.cpp', 'src/receiver.cpp', 'src/display.cpp', resources,
-           include_directories: include_directories('.'),
-           cpp_args: ['-DUNICODE', '-D_UNICODE', '-DNOMINMAX', '-DWIN32_LEAN_AND_MEAN',
-                      '-DWINVER=0x0601', '-D_WIN32_WINNT=0x0601'],
-           link_args: ['-municode'] + (cpp.get_id() == 'gcc' ? ['-static-libgcc', '-static-libstdc++'] : []),
-           dependencies: winlibs + [decoder.get_variable('morsedec_dep')],
-           win_subsystem: 'windows,6.01', install: true)
+if windows
+  if cpp.get_id() != 'gcc'
+    error('The single-executable Windows build uses the MSYS2 MINGW64 GCC toolchain.')
+  endif
+  wx_prefix = get_option('wx_prefix')
+  if wx_prefix == ''
+    error('Set -Dwx_prefix to the MINGW64 prefix containing the static wxWidgets 3.2 SDK.')
+  endif
+  wx_libdir = wx_prefix / 'lib'
+  wx_inc = ['-isystem', wx_prefix / 'include' / 'wx-3.2',
+            '-isystem', wx_libdir / 'wx' / 'include' / 'msw-unicode-static-3.2']
+  wx_libraries = []
+  foreach library : ['wx_mswu_gl-3.2', 'wx_mswu_core-3.2', 'wx_baseu_net-3.2', 'wx_baseu-3.2', 'wxregexu-3.2', 'wxexpat-3.2',
+                     'wxjpeg-3.2', 'wxpng-3.2', 'wxtiff-3.2', 'wxzlib-3.2']
+    wx_libraries += cpp.find_library(library, dirs: wx_libdir, static: true)
+  endforeach
+  deps += declare_dependency(dependencies: wx_libraries, compile_args: wx_inc + ['-D__WXMSW__'])
+  foreach library : ['ws2_32', 'winhttp', 'winmm', 'ole32', 'oleaut32', 'uuid',
+                     'gdi32', 'gdiplus', 'msimg32', 'comctl32', 'comdlg32', 'shell32',
+                     'shlwapi', 'version', 'uxtheme', 'oleacc', 'imm32', 'advapi32',
+                     'rpcrt4', 'secur32', 'setupapi', 'ksuser', 'strmiids', 'dsound',
+                     'winspool', 'wininet', 'lzma', 'opengl32', 'dwmapi']
+    deps += cpp.find_library(library)
+  endforeach
+  rc = import('windows').compile_resources('src/resources.rc',
+      include_directories: include_directories('.', 'src'),
+      depend_files: files('src/morseskimmer.manifest', 'src/icons/app.ico'))
+  sources += files('src/radio.cpp')
+  sources += rc
+  args = ['-DUNICODE', '-D_UNICODE', '-DNOMINMAX', '-DWIN32_LEAN_AND_MEAN',
+          '-DWINVER=0x0601', '-D_WIN32_WINNT=0x0601', '-DCAIRO_WIN32_STATIC_BUILD']
+  link_args = ['-static', '-static-libgcc', '-static-libstdc++']
+  subsystem = 'windows,6.01'
+else
+  deps += [dependency('wxwidgets', version: '>=3.2', modules: ['gl', 'core', 'net', 'base']), dependency('libcurl')]
+  if host_machine.system() == 'darwin'
+    deps += dependency('appleframeworks', modules: ['OpenGL'])
+  else
+    deps += dependency('gl')
+  endif
+  sources += files('src/radio_posix.cpp')
+endif
+
+executable('MorseSkimmer', sources, include_directories: include_directories('.'),
+           cpp_args: args, link_args: link_args, dependencies: deps,
+           win_subsystem: subsystem, install: true)
+
+bandmap_test = executable('test-bandmap', 'tests/bandmap.cpp', 'src/cairo_display.cpp', 'src/bandmap_labels.cpp',
+                          dependencies: [cairo, audio, decoder.get_variable('morsedec_dep')],
+                          cpp_args: windows ? ['-DCAIRO_WIN32_STATIC_BUILD', '-DNOMINMAX'] : [],
+                          link_args: windows ? ['-static'] : [])
+test('bandmap', bandmap_test)

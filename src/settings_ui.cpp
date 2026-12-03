@@ -1,0 +1,554 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "settings_ui.h"
+
+#include <wx/wx.h>
+#include <wx/confbase.h>
+#include <wx/filepicker.h>
+#include <wx/notebook.h>
+#include <wx/progdlg.h>
+#include <wx/spinctrl.h>
+#include <wx/stdpaths.h>
+#include <wx/wfstream.h>
+#ifdef _WIN32
+#include <windows.h>
+#include <dwmapi.h>
+#include <winhttp.h>
+#else
+#include <curl/curl.h>
+#endif
+
+#include <algorithm>
+#include <chrono>
+#include <future>
+#include <stdexcept>
+#include <thread>
+
+namespace {
+constexpr std::size_t maxScpBytes = 16 * 1024 * 1024;
+
+#ifdef _WIN32
+struct HttpHandle {
+    HINTERNET value = nullptr;
+    ~HttpHandle() { if (value) WinHttpCloseHandle(value); }
+};
+
+std::string downloadScp() {
+    HttpHandle session{WinHttpOpen(L"Morse Skimmer/0.3", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                                   WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0)};
+    if (!session.value) throw std::runtime_error("Could not initialize HTTPS.");
+    WinHttpSetTimeouts(session.value, 10000, 10000, 10000, 15000);
+    HttpHandle connection{WinHttpConnect(session.value, L"www.supercheckpartial.com",
+                                         INTERNET_DEFAULT_HTTPS_PORT, 0)};
+    if (!connection.value) throw std::runtime_error("Could not connect to Super Check Partial.");
+    HttpHandle request{WinHttpOpenRequest(connection.value, L"GET", L"/MASTER.SCP", nullptr,
+                                          WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)};
+    if (!request.value || !WinHttpSendRequest(request.value, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+                                              WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
+        !WinHttpReceiveResponse(request.value, nullptr))
+        throw std::runtime_error("Could not download the Super Check Partial file.");
+    DWORD status = 0, statusSize = sizeof(status);
+    if (!WinHttpQueryHeaders(request.value, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                             WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize, WINHTTP_NO_HEADER_INDEX) ||
+        status != 200)
+        throw std::runtime_error("Super Check Partial returned an unsuccessful HTTP response.");
+    std::string data;
+    char buffer[16384];
+    for (;;) {
+        DWORD count = 0;
+        if (!WinHttpReadData(request.value, buffer, sizeof(buffer), &count))
+            throw std::runtime_error("The Super Check Partial download was interrupted.");
+        if (!count) break;
+        if (data.size() + count > maxScpBytes) throw std::runtime_error("The downloaded file is too large.");
+        data.append(buffer, count);
+    }
+    return data;
+}
+#else
+std::string downloadScp() {
+    const auto write = +[](char* buffer, size_t size, size_t count, void* context) -> size_t {
+        auto& data = *static_cast<std::string*>(context);
+        if (size && count > (maxScpBytes - data.size()) / size) return 0;
+        const auto bytes = size * count;
+        data.append(buffer, bytes);
+        return bytes;
+    };
+    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
+    if (!curl) throw std::runtime_error("Could not initialize HTTPS.");
+    std::string data;
+    curl_easy_setopt(curl.get(), CURLOPT_URL, "https://www.supercheckpartial.com/MASTER.SCP");
+    curl_easy_setopt(curl.get(), CURLOPT_USERAGENT, "Morse Skimmer/0.3");
+    curl_easy_setopt(curl.get(), CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, 30L);
+    curl_easy_setopt(curl.get(), CURLOPT_FAILONERROR, 1L);
+    curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, write);
+    curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &data);
+    if (curl_easy_perform(curl.get()) != CURLE_OK)
+        throw std::runtime_error("Could not download the Super Check Partial file.");
+    return data;
+}
+#endif
+
+std::string utf8(const wxString& text) { return text.ToStdString(wxConvUTF8); }
+
+struct Page {
+    wxPanel* window;
+    wxBoxSizer* layout;
+    wxSizer* group = nullptr;
+    wxFlexGridSizer* fields = nullptr;
+
+    Page(wxNotebook& book, const wxString& title)
+        : window(new wxPanel(&book)), layout(new wxBoxSizer(wxVERTICAL)) {
+        window->SetSizer(layout);
+        book.AddPage(window, title);
+    }
+
+    void section(const wxString& caption) {
+        auto* box = new wxStaticBoxSizer(wxVERTICAL, window, caption);
+        layout->Add(box, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, window->FromDIP(12));
+        group = box;
+        fields = nullptr;
+    }
+
+    wxWindow* parent() const { return static_cast<wxStaticBoxSizer*>(group)->GetStaticBox(); }
+
+    void row(const wxString& label, wxWindow* field) {
+        if (!fields) {
+            fields = new wxFlexGridSizer(2, window->FromDIP(7), window->FromDIP(10));
+            fields->AddGrowableCol(1);
+            group->Add(fields, 0, wxEXPAND | wxALL, window->FromDIP(8));
+        }
+        fields->Add(new wxStaticText(parent(), wxID_ANY, label), 0, wxALIGN_CENTER_VERTICAL);
+        fields->Add(field, 1, wxEXPAND);
+    }
+
+    wxTextCtrl* text(const wxString& label, const wxString& value, int length, long style = 0) {
+        auto* field = new wxTextCtrl(parent(), wxID_ANY, value, wxDefaultPosition, wxDefaultSize, style);
+        field->SetMaxLength(length);
+        row(label, field);
+        return field;
+    }
+
+    wxChoice* choice(const wxString& label, const wxArrayString& values, int value) {
+        auto* field = new wxChoice(parent(), wxID_ANY, wxDefaultPosition, wxDefaultSize, values);
+        field->SetSelection(value);
+        row(label, field);
+        return field;
+    }
+
+    wxSpinCtrl* number(const wxString& label, int value, int low, int high) {
+        auto* field = new wxSpinCtrl(parent(), wxID_ANY, {}, wxDefaultPosition, wxDefaultSize,
+                                     wxSP_ARROW_KEYS, low, high, value);
+        row(label, field);
+        return field;
+    }
+
+    wxCheckBox* check(const wxString& label, bool value) {
+        auto* box = new wxCheckBox(parent(), wxID_ANY, label);
+        box->SetValue(value);
+        group->Add(box, 0, wxLEFT | wxRIGHT | wxTOP | wxBOTTOM, window->FromDIP(6));
+        fields = nullptr;
+        return box;
+    }
+
+    void hint(const wxString& text) {
+        auto* message = new wxStaticText(window, wxID_ANY, text);
+        message->Wrap(window->FromDIP(472));
+        layout->Add(message, 0, wxALL | wxEXPAND, window->FromDIP(14));
+    }
+};
+}
+
+AppSettings readAppSettings(const wxConfigBase& c) {
+    AppSettings s;
+    const auto integer = [&](const wxString& key, int value, long low, long high) {
+        return static_cast<int>(std::clamp(c.ReadLong(key, value), low, high));
+    };
+    const auto string = [&](const wxString& key, const std::string& value) {
+        return utf8(c.Read(key, wxString::FromUTF8(value)));
+    };
+    s.mode = c.ReadLong("/Receiver/Mode", 0) == 1 ? ReceiverMode::SoftRock : ReceiverMode::Audio;
+    s.inputName = c.Read("/Receiver/InputName", "").ToStdWstring();
+    s.desktopAudio = c.ReadBool("/Receiver/DesktopAudio", false);
+    s.playbackId = c.Read("/Receiver/PlaybackId", "").ToStdWstring();
+    s.radio.backend = static_cast<RadioBackend>(integer("/Radio/Backend", 0, 0, 3));
+#ifndef _WIN32
+    if (s.radio.backend == RadioBackend::OmniRig) s.radio.backend = RadioBackend::None;
+#endif
+    s.radio.host = c.Read("/Radio/Host", "127.0.0.1").ToStdWstring();
+    s.radio.port = integer("/Radio/Port", 4532, 1, 65535);
+    s.radio.rig = integer("/Radio/Rig", 1, 1, 2);
+    s.pitch = integer("/Receiver/Pitch", s.pitch, 100, 3000);
+    s.filterBandwidth = integer("/Receiver/FilterBandwidth", 0, 0, 2900);
+    if (s.filterBandwidth > 0 && s.filterBandwidth < 200) s.filterBandwidth = 200;
+    s.lowerSideband = c.ReadBool("/Receiver/LowerSideband", false);
+    wxLongLong_t center = 0;
+    if (c.Read("/Receiver/CenterHz", "0").ToLongLong(&center) && center > 0 && center <= 100000000000LL)
+        s.centerHz = center;
+    auto& o = s.operatorInfo;
+    o.callsign = normalizeCall(string("/Operator/Callsign", ""));
+    o.name = string("/Operator/Name", "");
+    o.qth = string("/Operator/QTH", "");
+    o.grid = string("/Operator/Grid", "");
+    auto& n = s.network;
+    n.telnet = c.ReadBool("/Network/Telnet", false);
+    n.bindAddress = string("/Network/BindAddress", n.bindAddress);
+    n.port = integer("/Network/Port", n.port, 1, 65535);
+    n.requirePassword = c.ReadBool("/Network/RequirePassword", false);
+    n.password = string("/Network/Password", "");
+    n.cqOnly = c.ReadBool("/Network/CQOnly", false);
+    n.commands = c.ReadBool("/Network/Commands", false);
+    n.restrictUser = c.ReadBool("/Network/RestrictUser", false);
+    n.commandUser = string("/Network/CommandUser", "");
+    n.spectrum = c.ReadBool("/Network/Spectrum", false);
+    n.spectrumName = string("/Network/SpectrumName", n.spectrumName);
+    n.destination = string("/Network/Destination", n.destination);
+    n.destinationPort = integer("/Network/DestinationPort", n.destinationPort, 1, 65535);
+    s.calls.level = static_cast<ValidationLevel>(integer("/Calls/Validation", 1, 0, 3));
+    s.calls.masterFile = c.Read("/Calls/MasterFile", "").ToStdWstring();
+    s.calls.loggerColors = c.ReadBool("/Calls/LoggerColors", false);
+    s.misc.region = integer("/Misc/Region", 1, 1, 3);
+    s.misc.maxDecoders = integer("/Misc/MaxDecoders", s.misc.maxDecoders, 1, 128);
+    s.misc.adaptive = c.ReadBool("/Misc/Adaptive", true);
+    s.misc.cwOnly = c.ReadBool("/Misc/CWOnly", false);
+    s.misc.disableAnimation = c.ReadBool("/Misc/DisableAnimation", false);
+    return s;
+}
+
+void writeAppSettings(wxConfigBase& c, const AppSettings& s) {
+    const auto string = [&](const wxString& key, const std::string& value) {
+        c.Write(key, wxString::FromUTF8(value));
+    };
+    c.Write("/Receiver/Mode", static_cast<long>(s.mode));
+    c.Write("/Receiver/InputName", wxString(s.inputName));
+    c.Write("/Receiver/DesktopAudio", s.desktopAudio);
+    c.Write("/Receiver/PlaybackId", wxString(s.playbackId));
+    c.Write("/Receiver/Pitch", static_cast<long>(s.pitch));
+    c.Write("/Receiver/FilterBandwidth", static_cast<long>(s.filterBandwidth));
+    c.Write("/Receiver/LowerSideband", s.lowerSideband);
+    c.Write("/Receiver/CenterHz", wxString::Format("%lld", static_cast<long long>(s.centerHz)));
+    c.Write("/Radio/Backend", static_cast<long>(s.radio.backend));
+    c.Write("/Radio/Host", wxString(s.radio.host));
+    c.Write("/Radio/Port", static_cast<long>(s.radio.port));
+    c.Write("/Radio/Rig", static_cast<long>(s.radio.rig));
+    const auto& o = s.operatorInfo;
+    string("/Operator/Callsign", o.callsign);
+    string("/Operator/Name", o.name);
+    string("/Operator/QTH", o.qth);
+    string("/Operator/Grid", o.grid);
+    const auto& n = s.network;
+    c.Write("/Network/Telnet", n.telnet);
+    string("/Network/BindAddress", n.bindAddress);
+    c.Write("/Network/Port", static_cast<long>(n.port));
+    c.Write("/Network/RequirePassword", n.requirePassword);
+    string("/Network/Password", n.password);
+    c.Write("/Network/CQOnly", n.cqOnly);
+    c.Write("/Network/Commands", n.commands);
+    c.Write("/Network/RestrictUser", n.restrictUser);
+    string("/Network/CommandUser", n.commandUser);
+    c.Write("/Network/Spectrum", n.spectrum);
+    string("/Network/SpectrumName", n.spectrumName);
+    string("/Network/Destination", n.destination);
+    c.Write("/Network/DestinationPort", static_cast<long>(n.destinationPort));
+    c.Write("/Calls/Validation", static_cast<long>(s.calls.level));
+    c.Write("/Calls/MasterFile", wxString(s.calls.masterFile));
+    c.Write("/Calls/LoggerColors", s.calls.loggerColors);
+    c.Write("/Misc/Region", static_cast<long>(s.misc.region));
+    c.Write("/Misc/MaxDecoders", static_cast<long>(s.misc.maxDecoders));
+    c.Write("/Misc/Adaptive", s.misc.adaptive);
+    c.Write("/Misc/CWOnly", s.misc.cwOnly);
+    c.Write("/Misc/DisableAnimation", s.misc.disableAnimation);
+}
+
+void setWindowTransitions(wxTopLevelWindow& window, bool disabled) {
+#ifdef _WIN32
+    const BOOL value = disabled;
+    DwmSetWindowAttribute(static_cast<HWND>(window.GetHandle()), DWMWA_TRANSITIONS_FORCEDISABLED,
+                          &value, sizeof(value));
+#else
+    (void)window;
+    (void)disabled;
+#endif
+}
+
+void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
+                     const std::function<void(AppSettings)>& apply,
+                     const std::function<void()>& callsUpdated) {
+    wxDialog dialog(&parent, wxID_ANY, "Settings", wxDefaultPosition, wxDefaultSize,
+                    wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
+    setWindowTransitions(dialog, s.misc.disableAnimation);
+    auto* body = new wxBoxSizer(wxVERTICAL);
+    auto* book = new wxNotebook(&dialog, wxID_ANY);
+    body->Add(book, 1, wxALL | wxEXPAND, dialog.FromDIP(10));
+
+    Page radio(*book, "Radio");
+    radio.section("Receiver");
+    auto* mode = radio.choice("Mode", {"3 kHz radio", "SoftRock I/Q"}, static_cast<int>(s.mode));
+    auto* pitch = radio.number("CW pitch (Hz)", s.pitch, 100, 3000);
+    auto* bandwidth = radio.number("Filter bandwidth (Hz, 0 = full)", s.filterBandwidth, 0, 2900);
+    auto* sideband = radio.choice("CW sideband", {"Upper", "Lower"}, s.lowerSideband ? 1 : 0);
+    auto* center = radio.text("I/Q center frequency (Hz)", s.centerHz ? wxString::Format("%lld",
+                              static_cast<long long>(s.centerHz)) : wxString{}, 12);
+    radio.hint("The I/Q center frequency or CAT dial reading supplies RF frequencies for spots, spectrum output, and CW band filtering.");
+    const auto enableRadio = [&] {
+        const bool audio = mode->GetSelection() == 0;
+        pitch->Enable(audio);
+        bandwidth->Enable(audio);
+        sideband->Enable(audio);
+        center->Enable(!audio);
+    };
+    mode->Bind(wxEVT_CHOICE, [&](wxCommandEvent&) { enableRadio(); });
+    enableRadio();
+
+    Page audio(*book, "Audio");
+    audio.section("Audio source");
+    auto* source = desktopAudioAvailable() ?
+        audio.choice("Capture from", {"Recording device", "Desktop playback (loopback)"}, s.desktopAudio ? 1 : 0)
+        : nullptr;
+    wxArrayString devices{"Default recording device"};
+    wxString audioError;
+    try {
+        for (const auto& device : audioInputs()) {
+            auto name = wxString::FromUTF8(device.name);
+            if (name.empty()) name = wxString(device.name.c_str(), wxConvLibc);
+            if (devices.Index(name) == wxNOT_FOUND) devices.Add(name);
+        }
+    } catch (const std::exception& e) {
+        audioError = wxString::FromUTF8(e.what());
+    }
+    const wxString savedDevice(s.inputName);
+    if (!savedDevice.empty() && devices.Index(savedDevice) == wxNOT_FOUND) devices.Add(savedDevice);
+    auto* device = audio.choice("Input device", devices, savedDevice.empty() ? 0 : devices.Index(savedDevice));
+    wxChoice* playback = nullptr;
+    std::vector<std::wstring> playbackIds{L""};
+    if (source) {
+        int selected = 0;
+        wxArrayString outputs{"Default playback device"};
+        try {
+            for (const auto& output : desktopAudioOutputs()) {
+                if (output.id == s.playbackId) selected = outputs.GetCount();
+                outputs.Add(wxString(output.name));
+                playbackIds.push_back(output.id);
+            }
+        } catch (const std::exception& e) {
+            if (audioError.empty()) audioError = wxString::FromUTF8(e.what());
+        }
+        if (!selected && !s.playbackId.empty()) {
+            selected = outputs.GetCount();
+            outputs.Add("Previously selected playback device (unavailable)");
+            playbackIds.push_back(s.playbackId);
+        }
+        playback = audio.choice("Playback device", outputs, selected);
+        const auto enableSource = [source, device, playback] {
+            const bool loopback = source->GetSelection() == 1;
+            device->Enable(!loopback);
+            playback->Enable(loopback);
+        };
+        source->Bind(wxEVT_CHOICE, [enableSource](wxCommandEvent&) { enableSource(); });
+        enableSource();
+    }
+    audio.hint(audioError.empty() ?
+               "Use mono audio for a 3 kHz radio, or stereo audio carrying I and Q for a SoftRock receiver." :
+               audioError);
+
+    Page cat(*book, "CAT");
+    cat.section("Radio control");
+    wxArrayString backends{"None", "rigctld / Hamlib", "FLrig"};
+#ifdef _WIN32
+    backends.Add("OmniRig");
+#endif
+    auto* backend = cat.choice("Control backend", backends, static_cast<int>(s.radio.backend));
+    auto* host = cat.text("Host", wxString(s.radio.host), 255);
+    auto* port = cat.number("Port", s.radio.port, 1, 65535);
+    wxChoice* rig = nullptr;
+#ifdef _WIN32
+    rig = cat.choice("OmniRig rig", {"Rig 1", "Rig 2"}, s.radio.rig - 1);
+#endif
+    const auto enableCat = [&] {
+        const auto choice = backend->GetSelection();
+        host->Enable(choice == 1 || choice == 2);
+        port->Enable(choice == 1 || choice == 2);
+        if (rig) rig->Enable(choice == 3);
+    };
+    backend->Bind(wxEVT_CHOICE, [&](wxCommandEvent&) {
+        if (backend->GetSelection() == 2 && port->GetValue() == 4532) port->SetValue(12345);
+        if (backend->GetSelection() == 1 && port->GetValue() == 12345) port->SetValue(4532);
+        enableCat();
+    });
+    enableCat();
+
+    Page misc(*book, "Misc");
+    misc.section("Decoding");
+    auto* adaptive = misc.choice("Decoder limit", {"Fixed", "Adaptive (CPU-based)"}, s.misc.adaptive ? 1 : 0);
+    auto* limit = misc.number("Maximum decoders", s.misc.maxDecoders, 1, 128);
+    auto* cwOnly = misc.check("Decode only within the selected CW band plan", s.misc.cwOnly);
+    auto* region = misc.choice("HF band plan", {"IARU Region 1", "IARU Region 2", "IARU Region 3"},
+                               s.misc.region - 1);
+    wxCheckBox* transitions = nullptr;
+#ifdef _WIN32
+    misc.section("Windows");
+    transitions = misc.check("Disable animations for Morse Skimmer windows", s.misc.disableAnimation);
+#endif
+    misc.hint("CW band filtering requires a known RF frequency. The waterfall continues while decoding is outside the selected CW segments.");
+
+    Page op(*book, "Operator");
+    op.section("Station identity");
+    auto* call = op.text("Callsign", wxString::FromUTF8(s.operatorInfo.callsign), 19);
+    auto* name = op.text("First name", wxString::FromUTF8(s.operatorInfo.name), 64);
+    auto* qth = op.text("QTH", wxString::FromUTF8(s.operatorInfo.qth), 96);
+    auto* grid = op.text("Grid locator", wxString::FromUTF8(s.operatorInfo.grid), 12);
+    op.hint("The Telnet greeting uses this identity. Enter a callsign to publish DX spots.");
+
+    const auto& n = s.network;
+    Page net(*book, "Network");
+    net.section("Telnet server");
+    auto* telnet = net.check("Enable Telnet server", n.telnet);
+    auto* address = net.text("Listen address (IPv4)", wxString::FromUTF8(n.bindAddress), 64);
+    auto* telnetPort = net.number("Telnet port", n.port, 1, 65535);
+    auto* requirePassword = net.check("Require a password", n.requirePassword);
+    auto* password = net.text("Password", wxString::FromUTF8(n.password), 128, wxTE_PASSWORD);
+    auto* cqOnly = net.check("Send only CQ spots", n.cqOnly);
+    auto* commands = net.check("Enable SKIMMER commands", n.commands);
+    auto* restrictUser = net.check("Restrict commands to one callsign", n.restrictUser);
+    auto* commandUser = net.text("Authorized callsign", wxString::FromUTF8(n.commandUser), 19);
+    net.section("UDP spectrum");
+    auto* spectrum = net.check("Send spectrum data to N1MM Logger+", n.spectrum);
+    auto* sourceName = net.text("Source name", wxString::FromUTF8(n.spectrumName), 64);
+    auto* destination = net.text("Destination address (IPv4)", wxString::FromUTF8(n.destination), 255);
+    auto* udpPort = net.number("Destination port", n.destinationPort, 1, 65535);
+    const auto enableNetwork = [&] {
+        const bool enabled = telnet->GetValue();
+        address->Enable(enabled);
+        telnetPort->Enable(enabled);
+        requirePassword->Enable(enabled);
+        password->Enable(enabled && requirePassword->GetValue());
+        cqOnly->Enable(enabled);
+        commands->Enable(enabled);
+        restrictUser->Enable(enabled && commands->GetValue());
+        commandUser->Enable(enabled && commands->GetValue() && restrictUser->GetValue());
+        sourceName->Enable(spectrum->GetValue());
+        destination->Enable(spectrum->GetValue());
+        udpPort->Enable(spectrum->GetValue());
+    };
+    for (auto* check : {telnet, requirePassword, commands, restrictUser, spectrum})
+        check->Bind(wxEVT_CHECKBOX, [&](wxCommandEvent&) { enableNetwork(); });
+    enableNetwork();
+
+    Page calls(*book, "Calls");
+    calls.section("Callsign validation");
+    auto* validation = calls.choice("Validation level", {"Minimal", "Normal", "Aggressive", "Paranoid"},
+                                    static_cast<int>(s.calls.level));
+    auto* database = new wxFilePickerCtrl(calls.parent(), wxID_ANY, wxString(s.calls.masterFile),
+        "Choose a callsign database", "Callsign lists (*.dta;*.scp;*.txt)|*.dta;*.scp;*.txt|All files|*.*",
+        wxDefaultPosition, wxDefaultSize, wxFLP_OPEN | wxFLP_USE_TEXTCTRL);
+    calls.row("Custom callsign file", database);
+    calls.section("Super Check Partial");
+    const auto scpFile = wxStandardPaths::Get().GetUserLocalDataDir() + wxFILE_SEP_PATH + "SuperCheckPartial.scp";
+    auto* scpRow = new wxBoxSizer(wxHORIZONTAL);
+    auto* scpTime = new wxStaticText(calls.parent(), wxID_ANY, "");
+    auto* scpUpdate = new wxButton(calls.parent(), wxID_ANY, "Update");
+    scpRow->Add(scpTime, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, 12);
+    scpRow->Add(scpUpdate, 0);
+    calls.group->Add(scpRow, 0, wxEXPAND | wxALL, calls.window->FromDIP(8));
+    const auto refreshScpTime = [&] {
+        const wxFileName file(scpFile);
+        scpTime->SetLabel(file.FileExists() ? "Updated " + file.GetModificationTime().Format("%Y-%m-%d %H:%M")
+                                           : wxString("Not downloaded"));
+        calls.window->Layout();
+    };
+    refreshScpTime();
+    scpUpdate->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) {
+        try {
+            wxProgressDialog progress("Super Check Partial", "Downloading callsigns...", 100, &dialog,
+                                      wxPD_APP_MODAL | wxPD_AUTO_HIDE);
+            auto future = std::async(std::launch::async, downloadScp);
+            while (future.wait_for(std::chrono::milliseconds(100)) != std::future_status::ready)
+                progress.Pulse();
+            const auto data = future.get();
+            const auto staged = scpFile + ".download.scp";
+            {
+                wxTempFile file(staged);
+                if (!file.IsOpened() || !file.Write(data.data(), data.size()) || !file.Commit())
+                    throw std::runtime_error("Could not save the downloaded callsign file.");
+            }
+            try {
+                const auto path = std::filesystem::u8path(staged.ToStdString(wxConvUTF8));
+                if (loadMasterCalls(path).size() < 1000)
+                    throw std::runtime_error("The download did not contain a complete Super Check Partial list.");
+                wxTempFile file(scpFile);
+                if (!file.IsOpened() || !file.Write(data.data(), data.size()) || !file.Commit())
+                    throw std::runtime_error("Could not install the Super Check Partial file.");
+                wxRemoveFile(staged);
+            } catch (...) {
+                wxRemoveFile(staged);
+                throw;
+            }
+            callsUpdated();
+            refreshScpTime();
+        } catch (const std::exception& error) {
+            wxMessageBox(wxString::FromUTF8(error.what()), "Super Check Partial", wxOK | wxICON_WARNING, &dialog);
+        }
+    });
+    calls.section("Callsign colors");
+    auto* colors = calls.choice("Color by", {"Validation confidence", "Logger status"}, s.calls.loggerColors ? 1 : 0);
+    calls.hint("Both callsign files are used for validation. Logger colors come from authorized SKIMMER/STATUS commands.");
+
+    body->Add(dialog.CreateSeparatedButtonSizer(wxOK | wxCANCEL), 0, wxALL | wxEXPAND, dialog.FromDIP(10));
+    dialog.SetSizerAndFit(body);
+    const auto size = dialog.GetSize();
+    dialog.SetSize(wxSize(std::max(size.x, dialog.FromDIP(570)), size.y));
+    dialog.CentreOnParent();
+    while (dialog.ShowModal() == wxID_OK) {
+        try {
+            AppSettings next = s;
+            next.mode = static_cast<ReceiverMode>(mode->GetSelection());
+            next.inputName = device->GetSelection() > 0 ? device->GetStringSelection().ToStdWstring() : L"";
+            next.desktopAudio = source && source->GetSelection() == 1;
+            if (playback) next.playbackId = playbackIds.at(playback->GetSelection());
+            next.pitch = pitch->GetValue();
+            next.filterBandwidth = bandwidth->GetValue();
+            if (next.mode == ReceiverMode::Audio && next.filterBandwidth > 0 &&
+                (next.filterBandwidth < 200 ||
+                 filterBand(next).high - filterBand(next).low < 200)) {
+                book->SetSelection(0);
+                throw std::runtime_error("Use a bandwidth of at least 200 Hz within the audio range, or 0 for full bandwidth.");
+            }
+            next.lowerSideband = sideband->GetSelection() == 1;
+            wxLongLong_t frequency = 0;
+            const auto centerText = center->GetValue().Trim().Trim(false);
+            if (!centerText.empty() && (!centerText.ToLongLong(&frequency) || frequency < 1 ||
+                                       frequency > 100000000000LL)) {
+                book->SetSelection(0);
+                throw std::runtime_error("Enter an I/Q center frequency in hertz, up to 100 GHz, or leave it empty.");
+            }
+            next.centerHz = frequency;
+            const auto choice = static_cast<RadioBackend>(backend->GetSelection());
+            const auto hostname = host->GetValue().Trim().Trim(false);
+            if ((choice == RadioBackend::Rigctld || choice == RadioBackend::Flrig) && hostname.empty()) {
+                book->SetSelection(2);
+                throw std::runtime_error("Enter the CAT server host.");
+            }
+            next.radio = {choice, hostname.ToStdWstring(), static_cast<unsigned short>(port->GetValue()),
+                          rig ? rig->GetSelection() + 1 : s.radio.rig};
+            next.misc = {region->GetSelection() + 1, limit->GetValue(), cwOnly->GetValue(),
+                         adaptive->GetSelection() == 1, transitions && transitions->GetValue()};
+            next.operatorInfo = {normalizeCall(utf8(call->GetValue())), utf8(name->GetValue().Trim().Trim(false)),
+                                 utf8(qth->GetValue().Trim().Trim(false)), normalizeCall(utf8(grid->GetValue()))};
+            if (!next.operatorInfo.callsign.empty() && !plausibleCall(next.operatorInfo.callsign)) {
+                book->SetSelection(4);
+                throw std::runtime_error("Enter a valid operator callsign or leave it empty.");
+            }
+            next.network = {telnet->GetValue(), requirePassword->GetValue(), cqOnly->GetValue(),
+                            commands->GetValue(), restrictUser->GetValue(), telnetPort->GetValue(),
+                            utf8(address->GetValue().Trim().Trim(false)), utf8(password->GetValue()),
+                            normalizeCall(utf8(commandUser->GetValue())), spectrum->GetValue(),
+                            utf8(sourceName->GetValue().Trim().Trim(false)),
+                            utf8(destination->GetValue().Trim().Trim(false)), udpPort->GetValue()};
+            next.calls = {static_cast<ValidationLevel>(validation->GetSelection()),
+                          database->GetPath().ToStdWstring(), colors->GetSelection() == 1};
+            apply(std::move(next));
+            return;
+        } catch (const std::exception& e) {
+            wxMessageBox(wxString::FromUTF8(e.what()), "Settings", wxOK | wxICON_WARNING, &dialog);
+        }
+    }
+}

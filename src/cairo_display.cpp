@@ -1,0 +1,442 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "cairo_display.h"
+
+#include <algorithm>
+#include <cmath>
+#include <string_view>
+
+#if defined(_WIN32) && CAIRO_HAS_WIN32_FONT
+#include <cairo-win32.h>
+#include <memory>
+#endif
+
+namespace {
+constexpr std::uint32_t selectedColor = 0xffc167;
+constexpr std::uint32_t normalLabelColor = 0x19363c;
+
+void selectWaterfallFont(cairo_t* cr) {
+#if defined(_WIN32) && CAIRO_HAS_WIN32_FONT
+    // The Cairo toy font API can resolve the generic "monospace" family to a proportional face.
+    static const auto face = [] {
+        LOGFONTW font{};
+        font.lfCharSet = DEFAULT_CHARSET;
+        font.lfWeight = FW_NORMAL;
+        font.lfPitchAndFamily = FIXED_PITCH | FF_MODERN;
+        lstrcpynW(font.lfFaceName, L"Courier New", LF_FACESIZE);
+        return std::unique_ptr<cairo_font_face_t, decltype(&cairo_font_face_destroy)>(
+            cairo_win32_font_face_create_for_logfontw(&font), cairo_font_face_destroy);
+    }();
+    if (cairo_font_face_status(face.get()) == CAIRO_STATUS_SUCCESS) {
+        cairo_set_font_face(cr, face.get());
+        return;
+    }
+#endif
+    cairo_select_font_face(cr, "monospace", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+}
+
+Rgba waterfallColor(float level, bool useColor) {
+    constexpr Rgba monochromePeak{235, 242, 246, 255};
+    const auto blend = [](Rgba low, Rgba high, float weight) {
+        const auto channel = [weight](int start, int end) {
+            return static_cast<std::uint8_t>(std::lround(start + (end - start) * weight));
+        };
+        return Rgba{channel(low.red, high.red), channel(low.green, high.green),
+                    channel(low.blue, high.blue), 255};
+    };
+    if (!useColor) return blend(waterfallBackground, monochromePeak, level);
+
+    constexpr Rgba ramp[] = {
+        waterfallBackground, {2, 50, 66, 255}, {0, 91, 113, 255},
+        {0, 166, 190, 255}, {58, 251, 255, 255},
+    };
+    const float position = level * 4;
+    const int segment = std::min(3, static_cast<int>(position));
+    return blend(ramp[segment], ramp[segment + 1], position - segment);
+}
+
+void color(cairo_t* cr, std::uint32_t rgb, double alpha = 1) {
+    cairo_set_source_rgba(cr, ((rgb >> 16) & 255) / 255.0, ((rgb >> 8) & 255) / 255.0,
+                          (rgb & 255) / 255.0, alpha);
+}
+
+double luminance(std::uint32_t rgb) {
+    const auto linear = [](unsigned component) {
+        const double value = (component & 255) / 255.0;
+        return value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * linear(rgb >> 16) + 0.7152 * linear(rgb >> 8) + 0.0722 * linear(rgb);
+}
+
+std::uint32_t readableAccent(std::uint32_t accent, CanvasColors colors, double minimumContrast) {
+    const double background = luminance(colors.background) + 0.05;
+    const auto hasContrast = [&](std::uint32_t rgb) {
+        const double foreground = luminance(rgb) + 0.05;
+        return std::max(background, foreground) / std::min(background, foreground) >= minimumContrast;
+    };
+    if (hasContrast(accent)) return accent;
+    const auto blend = [&](int shift) {
+        return ((((accent >> shift) & 255) + ((colors.foreground >> shift) & 255)) / 2) << shift;
+    };
+    const auto blended = blend(16) | blend(8) | blend(0);
+    return hasContrast(blended) ? blended : colors.foreground;
+}
+
+void fill(cairo_t* cr, int left, int top, int right, int bottom, std::uint32_t rgb) {
+    color(cr, rgb);
+    cairo_rectangle(cr, left, top, right - left, bottom - top);
+    cairo_fill(cr);
+}
+
+void text(cairo_t* cr, double x, double y, const std::string& value, std::uint32_t rgb) {
+    color(cr, rgb);
+    cairo_move_to(cr, x, y);
+    cairo_show_text(cr, value.c_str());
+}
+
+std::string frequency(int hz, bool offset) {
+    return (offset && hz > 0 ? "+" : "") + std::to_string(hz);
+}
+
+std::string decodedUtf8(std::wstring_view value) {
+    std::string result;
+    result.reserve(value.size());
+    for (const auto ch : value) {
+        const auto latin1 = static_cast<unsigned char>(ch);
+        if (latin1 < 128) result.push_back(static_cast<char>(latin1));
+        else {
+            result.push_back(static_cast<char>(0xc0 | (latin1 >> 6)));
+            result.push_back(static_cast<char>(0x80 | (latin1 & 0x3f)));
+        }
+    }
+    return result;
+}
+
+std::wstring_view fitCaption(cairo_t* cr, std::wstring_view caption, int width, bool keepTail) {
+    if (caption.empty() || width <= 0) return {};
+    if (keepTail && caption.size() > 40) caption.remove_prefix(caption.size() - 40);
+    const auto fits = [cr, width](const std::string& line) {
+        cairo_text_extents_t extents{};
+        cairo_text_extents(cr, line.c_str(), &extents);
+        return std::max(extents.x_advance, extents.x_bearing + extents.width) <= width;
+    };
+    if (fits(decodedUtf8(caption))) return caption;
+
+    // Fit the largest visible portion using the font's measured width.
+    const auto slice = [caption, keepTail](std::size_t length) {
+        return keepTail ? caption.substr(caption.size() - length) : caption.substr(0, length);
+    };
+    std::size_t low = 0, high = caption.size();
+    while (high - low > 1) {
+        const auto middle = low + (high - low) / 2;
+        if (fits(decodedUtf8(slice(middle)))) low = middle;
+        else high = middle;
+    }
+    return slice(low);
+}
+
+void drawDecodedCaption(cairo_t* cr, int x, int y, const Channel& channel, std::size_t length, CanvasColors colors) {
+    const std::wstring_view decoded(channel.text);
+    std::size_t from = decoded.size() - length;
+    cairo_move_to(cr, x, y);
+    const auto paint = [&](std::size_t to, std::uint32_t rgb) {
+        if (to <= from) return;
+        color(cr, rgb);
+        cairo_show_text(cr, decodedUtf8(decoded.substr(from, to - from)).c_str());
+        from = to;
+    };
+    for (const auto& span : channel.callsignSpans) {
+        paint(span.start, colors.foreground);
+        paint(span.start + span.length, readableAccent(decodedCallTextColor, colors, 4.5));
+    }
+    paint(decoded.size(), colors.foreground);
+}
+
+std::uint32_t stateColor(morsedec_state state) {
+    switch (state) {
+    case MORSEDEC_STATE_PAUSE: return 0x677783;
+    case MORSEDEC_STATE_DECODING: return 0x008365;
+    case MORSEDEC_STATE_LOCKED_PAUSE: return 0x77549e;
+    case MORSEDEC_STATE_LOCKED_DECODING: return 0x2869b1;
+    case MORSEDEC_STATE_NONE: return 0x9a6400;
+    }
+    return 0x677783;
+}
+}
+
+const char* channelStateName(morsedec_state state) {
+    switch (state) {
+    case MORSEDEC_STATE_PAUSE: return "Paused";
+    case MORSEDEC_STATE_DECODING: return "Decoding";
+    case MORSEDEC_STATE_LOCKED_PAUSE: return "Locked · paused";
+    case MORSEDEC_STATE_LOCKED_DECODING: return "Locked · decoding";
+    case MORSEDEC_STATE_NONE: return "Acquiring";
+    }
+    return "Unknown";
+}
+
+int FrequencyView::yAt(int hz) const {
+    return bottom - 1 - static_cast<int>(std::lround(static_cast<double>(hz - bottomHz) / hzPerPixel));
+}
+
+int FrequencyView::hzAt(int y) const {
+    return bottomHz + (bottom - 1 - y) * hzPerPixel;
+}
+
+std::wstring_view bandmapCaption(const Channel& channel, BandmapLabelMode mode) {
+    const auto& decoded = mode == BandmapLabelMode::RawText ? channel.text :
+                         (mode == BandmapLabelMode::AllCalls ? channel.allCalls : channel.verifiedCalls);
+    return decoded.empty() ? channel.qrl : decoded;
+}
+
+std::vector<BandmapLabelPlacement> placeBandmapLabels(BandmapLayout layout, const std::vector<Channel>& channels,
+                                                       std::uint64_t selected, BandmapLabelOptions options) {
+    constexpr int spacing = 17;
+    const auto& view = layout.frequency;
+    const int top = view.top + 7;
+    const int bottom = view.bottom - 8;
+    if (bottom < top || layout.labelLeft() >= layout.labelRight()) return {};
+
+    std::vector<BandmapLabelPlacement> labels;
+    for (std::size_t i = 0; i < channels.size(); ++i) {
+        const auto& channel = channels[i];
+        const int y = view.yAt(channel.hz);
+        if (y >= view.top && y < view.bottom &&
+            (channel.id == selected || (options.showReports && channel.report) ||
+             !bandmapCaption(channel, options.mode).empty()))
+            labels.push_back({i, y, y});
+    }
+    if (labels.empty()) return labels;
+
+    const auto capacity = static_cast<std::size_t>((bottom - top) / spacing + 1);
+    if (labels.size() > capacity) {
+        const auto priority = [&](const BandmapLabelPlacement& row) {
+            const auto& channel = channels[row.channelIndex];
+            if (channel.id == selected) return 2;
+            return channel.state == MORSEDEC_STATE_DECODING || channel.state == MORSEDEC_STATE_LOCKED_DECODING
+                ? 1 : 0;
+        };
+        std::stable_sort(labels.begin(), labels.end(),
+                         [&](const auto& a, const auto& b) { return priority(a) > priority(b); });
+        labels.resize(capacity);
+    }
+    std::stable_sort(labels.begin(), labels.end(),
+                     [](const auto& a, const auto& b) { return a.markerY < b.markerY; });
+
+    // Place the selected label first, then give neighbors enough room on either side.
+    const auto pinned = std::find_if(labels.begin(), labels.end(), [&](const auto& row) {
+        return channels[row.channelIndex].id == selected;
+    });
+    const int anchor = pinned == labels.end() ? static_cast<int>(labels.size() / 2) :
+                                               static_cast<int>(pinned - labels.begin());
+    const int last = static_cast<int>(labels.size()) - 1;
+    labels[anchor].labelY = std::clamp(labels[anchor].markerY, top + anchor * spacing,
+                                      bottom - (last - anchor) * spacing);
+    for (int i = anchor - 1; i >= 0; --i)
+        labels[i].labelY = std::clamp(labels[i].markerY, top + i * spacing, labels[i + 1].labelY - spacing);
+    for (int i = anchor + 1; i <= last; ++i)
+        labels[i].labelY = std::clamp(labels[i].markerY, labels[i - 1].labelY + spacing,
+                                     bottom - (last - i) * spacing);
+    return labels;
+}
+
+void SignalDisplay::clear() {
+    std::fill(levels_.begin(), levels_.end(), 0);
+    std::fill(pixels_.begin(), pixels_.end(), palette_.front());
+    next_ = captured_ = 0;
+    framesWritten_ = 0;
+    ++revision_;
+}
+
+void SignalDisplay::append(const Receiver::Spectrum& spectrum) {
+    for (int y = 0; y < rows; ++y) {
+        const auto index = y * columns + next_;
+        levels_[index] = static_cast<std::uint8_t>(spectrum[rows - 1 - y] * 255 + 0.5f);
+        pixels_[index] = palette_[levels_[index]];
+    }
+    next_ = (next_ + 1) % columns;
+    captured_ = std::min(captured_ + 1, columns);
+    ++framesWritten_;
+}
+
+void SignalDisplay::configure(WaterfallSettings appearance) {
+    const float brightness = (appearance.brightness - 50) / 180.0f;
+    const float contrast = std::exp2((appearance.contrast - 50) / 35.0f);
+    const float gamma = std::exp2((50 - appearance.gamma) / 45.0f);
+    palette_[0] = waterfallBackground;
+    for (std::size_t i = 1; i < palette_.size(); ++i) {
+        const float raw = static_cast<float>(i) / 255.0f;
+        const float level = std::pow(std::clamp((raw - 0.5f) * contrast + 0.5f + brightness,
+                                                0.0f, 1.0f), gamma);
+        palette_[i] = waterfallColor(level, appearance.color);
+    }
+    std::transform(levels_.begin(), levels_.end(), pixels_.begin(),
+                   [&](std::uint8_t value) { return palette_[value]; });
+    ++revision_;
+}
+
+std::array<WaterfallSpan, 2> SignalDisplay::historySpans(int left, int right) const {
+    const int visible = std::clamp(right - left, 0, captured_);
+    const int recent = std::min(visible, next_);
+    const int wrapped = visible - recent;
+    return {{{right - visible, columns - wrapped, wrapped},
+             {right - recent, next_ - recent, recent}}};
+}
+
+void SignalDisplay::paintOverlay(cairo_t* cr, BandmapLayout layout, ReceiverBand band,
+                          const std::vector<Channel>& channels, std::uint64_t selected, bool running,
+                          BandmapLabelOptions options, CanvasColors colors) const {
+    const auto view = layout.frequency;
+    const int width = layout.waterfallRight - layout.left;
+    if (width <= 0 || view.bottom <= view.top) return;
+    fill(cr, layout.waterfallRight, view.top, layout.right, view.bottom, colors.background);
+    selectWaterfallFont(cr);
+    cairo_set_font_size(cr, 11);
+    cairo_set_line_width(cr, 1);
+    const int minor = band.tick / 5;
+    int lastLabel = view.top - 15;
+    for (int hz = band.high - band.high % minor; hz >= band.low; hz -= minor) {
+        const int y = view.yAt(hz);
+        if (y < view.top || y >= view.bottom) continue;
+        const bool major = hz % band.tick == 0;
+        color(cr, colors.foreground, major ? 0.6 : 0.35);
+        cairo_move_to(cr, layout.waterfallRight, y + 0.5);
+        cairo_line_to(cr, layout.waterfallRight + (major ? 7 : 4), y + 0.5);
+        cairo_stroke(cr);
+        const int baseline = std::clamp(y + 4, view.top + 9, std::max(view.top + 9, view.bottom - 3));
+        if (major && baseline - lastLabel >= 15) {
+            text(cr, layout.waterfallRight + 10, baseline, frequency(hz, band.low < 0), colors.foreground);
+            lastLabel = baseline;
+        }
+    }
+    if (options.cwSegment) {
+        const int top = std::max(view.top, view.yAt(options.cwSegment->second));
+        const int bottom = std::min(view.bottom, view.yAt(options.cwSegment->first) + 1);
+        if (top < bottom)
+            fill(cr, layout.scaleRight - 3, top, layout.scaleRight, bottom, readableAccent(0x53b88d, colors, 3));
+    }
+
+    const auto chosen = std::find_if(channels.begin(), channels.end(),
+                                    [selected](const Channel& channel) { return channel.id == selected; });
+    if (chosen != channels.end()) {
+        const int y = view.yAt(chosen->hz);
+        if (y >= view.top && y < view.bottom) {
+            color(cr, selectedColor);
+            cairo_move_to(cr, layout.left, y + 0.5);
+            cairo_line_to(cr, layout.waterfallRight, y + 0.5);
+            cairo_stroke(cr);
+            color(cr, readableAccent(colors.highlight, colors, 3));
+            cairo_move_to(cr, layout.waterfallRight, y + 0.5);
+            cairo_line_to(cr, layout.scaleRight, y + 0.5);
+            cairo_stroke(cr);
+        }
+    }
+    if (layout.right > layout.scaleRight) {
+        const int textRight = layout.labelRight();
+        const int markerX = layout.scaleRight + 12;
+        const auto labels = placeBandmapLabels(layout, channels, selected, options);
+        cairo_save(cr);
+        cairo_rectangle(cr, layout.scaleRight, view.top, std::max(0, textRight - layout.scaleRight),
+                        view.bottom - view.top);
+        cairo_clip(cr);
+        for (const auto& row : labels) {
+            if (row.markerY == row.labelY) continue;
+            color(cr, colors.foreground, 0.5);
+            cairo_move_to(cr, markerX + 4, row.markerY + 0.5);
+            cairo_line_to(cr, layout.labelLeft() - 4, row.labelY + 0.5);
+            cairo_line_to(cr, layout.labelLeft() - 2, row.labelY + 0.5);
+            cairo_stroke(cr);
+        }
+        for (const auto& channel : channels) {
+            const int y = view.yAt(channel.hz);
+            if (y < view.top || y >= view.bottom) continue;
+            color(cr, readableAccent(stateColor(channel.state), colors, 3));
+            cairo_arc(cr, markerX, y, 4, 0, 6.28318530718);
+            cairo_fill(cr);
+            if (channel.id == selected) {
+                color(cr, readableAccent(colors.highlight, colors, 3));
+                cairo_arc(cr, markerX, y, 6, 0, 6.28318530718);
+                cairo_stroke(cr);
+            }
+        }
+        for (const auto& row : labels) {
+            const auto& channel = channels[row.channelIndex];
+            const int y = row.labelY;
+            const bool raw = options.mode == BandmapLabelMode::RawText;
+            const bool report = options.showReports && channel.report;
+            const auto caption = bandmapCaption(channel, options.mode);
+            int textX = layout.labelLeft();
+            if (report) {
+                fill(cr, textX, y - 7, textX + 25, y + 7, 0xf3dbe8);
+                text(cr, textX + 2, y + 4, "599", 0x733b61);
+                textX += 30;
+            }
+            const auto labelColor = options.mode == BandmapLabelMode::VerifiedCalls && channel.labelColor != normalLabelColor
+                ? readableAccent(channel.labelColor, colors, 4.5) : colors.foreground;
+            const int textWidth = textRight - textX;
+            if (caption.empty() && channel.id == selected && !report) {
+                const auto fallback = std::to_wstring(channel.hz) + L" Hz";
+                text(cr, textX, y + 4, decodedUtf8(fitCaption(cr, fallback, textWidth, false)), labelColor);
+            } else if (const auto line = fitCaption(cr, caption, textWidth, raw); !line.empty()) {
+                if (raw && !channel.text.empty()) drawDecodedCaption(cr, textX, y + 4, channel, line.size(), colors);
+                else text(cr, textX, y + 4, decodedUtf8(line), labelColor);
+            }
+        }
+        cairo_restore(cr);
+    }
+    if (!running && !captured_) {
+        const std::string message = "START THE RECEIVER TO VIEW LIVE SIGNALS";
+        constexpr double fontSize = 22;
+        cairo_set_font_size(cr, fontSize);
+        cairo_text_extents_t extents{};
+        cairo_text_extents(cr, message.c_str(), &extents);
+        const double availableWidth = std::max(1, width - 24);
+        if (extents.width > availableWidth) {
+            cairo_set_font_size(cr, fontSize * availableWidth / extents.width);
+            cairo_text_extents(cr, message.c_str(), &extents);
+        }
+        const double x = layout.left + (width - extents.width) / 2 - extents.x_bearing;
+        const double y = (view.top + view.bottom - extents.height) / 2 - extents.y_bearing;
+        text(cr, x, y, message, 0xaec8d4);
+    }
+}
+
+void paintBandScope(cairo_t* cr, int width, int height, ReceiverBand band,
+                    const Receiver::Spectrum& spectrum, std::optional<int> selected, bool live, CanvasColors colors) {
+    if (width < 45 || height < 40) return;
+    constexpr int left = 14, top = 8;
+    const int right = width - 24, bottom = height - 24;
+    const auto xAt = [&](int hz) { return left + (hz - band.low) * (right - left) / (band.high - band.low); };
+    cairo_set_font_size(cr, 11);
+    cairo_set_line_width(cr, 1);
+    color(cr, colors.foreground, 0.25);
+    for (int i = 0; i <= 4; ++i) {
+        const auto y = top + i * (bottom - top) / 4 + .5;
+        cairo_move_to(cr, left, y);
+        cairo_line_to(cr, right, y);
+    }
+    cairo_stroke(cr);
+    for (int hz = band.low < 0 ? band.low : band.tick; hz <= band.high; hz += band.tick) {
+        const auto x = xAt(hz);
+        color(cr, colors.foreground, 0.25);
+        cairo_move_to(cr, x + .5, top);
+        cairo_line_to(cr, x + .5, bottom);
+        cairo_stroke(cr);
+        text(cr, std::clamp(x - 13, 4, width - 37), bottom + 16, frequency(hz, band.low < 0), colors.foreground);
+    }
+    if (!live) return;
+    color(cr, colors.foreground);
+    for (std::size_t i = 0; i < spectrum.size(); ++i) {
+        const double x = left + static_cast<double>(i) * (right - left) / (spectrum.size() - 1);
+        const double y = bottom - spectrum[i] * (bottom - top);
+        if (i == 0) cairo_move_to(cr, x, y);
+        else cairo_line_to(cr, x, y);
+    }
+    cairo_stroke(cr);
+    if (selected && *selected >= band.low && *selected <= band.high) {
+        color(cr, readableAccent(colors.highlight, colors, 3));
+        const auto x = xAt(*selected);
+        cairo_move_to(cr, x + .5, top);
+        cairo_line_to(cr, x + .5, bottom);
+        cairo_stroke(cr);
+    }
+}

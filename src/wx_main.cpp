@@ -1,0 +1,1141 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "cairo_display.h"
+#include "gl_waterfall.h"
+#include "network.h"
+#include "radio.h"
+#include "settings_ui.h"
+#include "version.h"
+#include "wx_canvas_colors.h"
+
+#include <wx/wx.h>
+#include <wx/dcbuffer.h>
+#include <wx/fileconf.h>
+#include <wx/filename.h>
+#include <wx/listctrl.h>
+#include <wx/rawbmp.h>
+#include <wx/spinctrl.h>
+#include <wx/stdpaths.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <functional>
+#include <future>
+#include <iomanip>
+#include <locale>
+#include <map>
+#include <memory>
+#include <sstream>
+#include <stdexcept>
+#include <tuple>
+
+namespace {
+enum Action {
+    Capture = wxID_HIGHEST + 1, Scope, Calls, Blind, Waterfall, Setup, ReadDial, Tune,
+    Clear, Collapse, Bandmap, AlwaysOnTop, DataFolder,
+    FilterLabels, LabelMenu, DeleteLabels, VerifiedLabels, AllLabels, RawLabels, Show599
+};
+
+struct Tool {
+    int action;
+    const char* label;
+};
+constexpr Tool tools[] = {
+    {Capture, "Receiver"}, {Scope, "Scope"}, {Calls, "Callsigns"}, {Blind, "Blind"},
+    {Waterfall, "Waterfall"}, {Setup, "Settings"}, {Tune, "Tune"}, {Clear, "Reset"}
+};
+
+void ink(cairo_t* cr, unsigned rgb) {
+    cairo_set_source_rgb(cr, ((rgb >> 16) & 255) / 255.0, ((rgb >> 8) & 255) / 255.0, (rgb & 255) / 255.0);
+}
+
+void drawToolIcon(cairo_t* cr, int action, int x, int y, bool running) {
+    cairo_save(cr);
+    cairo_translate(cr, x, y);
+    cairo_set_line_width(cr, 1.5);
+    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    ink(cr, action == DeleteLabels ? 0xb92932 : (action == Clear ? 0x9c4239 : 0x236e66));
+    auto path = [&](std::initializer_list<std::pair<int, int>> points) {
+        auto point = points.begin();
+        cairo_move_to(cr, point->first, point->second);
+        while (++point != points.end()) cairo_line_to(cr, point->first, point->second);
+    };
+    switch (action) {
+    case Capture:
+        if (running) cairo_rectangle(cr, 3, 3, 10, 10);
+        else { path({{4, 2}, {13, 8}, {4, 14}}); cairo_close_path(cr); }
+        cairo_fill(cr);
+        break;
+    case Scope:
+        path({{1, 13}, {5, 10}, {8, 2}, {11, 11}, {15, 7}});
+        break;
+    case Calls:
+        cairo_rectangle(cr, 3, 1, 10, 14);
+        path({{5, 5}, {11, 5}});
+        path({{5, 8}, {11, 8}});
+        path({{5, 11}, {9, 11}});
+        break;
+    case Blind:
+        path({{0, 8}, {4, 4}, {8, 3}, {12, 4}, {16, 8}, {12, 12}, {8, 13}, {4, 12}, {0, 8}});
+        path({{2, 14}, {14, 2}});
+        break;
+    case Waterfall:
+        path({{1, 3}, {15, 3}});
+        path({{1, 8}, {15, 8}});
+        path({{1, 13}, {15, 13}});
+        cairo_rectangle(cr, 5, 1, 1, 4);
+        cairo_rectangle(cr, 10, 6, 1, 4);
+        cairo_rectangle(cr, 7, 11, 1, 4);
+        break;
+    case Setup:
+        cairo_rectangle(cr, 1, 5, 14, 9);
+        path({{3, 5}, {13, 1}});
+        path({{3, 8}, {8, 8}});
+        cairo_move_to(cr, 13, 10);
+        cairo_arc(cr, 11, 10, 2, 0, 6.2831853);
+        break;
+    case Tune:
+        cairo_arc(cr, 8, 8, 4, 0, 6.2831853);
+        path({{8, 0}, {8, 5}});
+        path({{8, 11}, {8, 16}});
+        path({{0, 8}, {5, 8}});
+        path({{11, 8}, {16, 8}});
+        break;
+    case FilterLabels:
+        path({{2, 2}, {8, 2}, {15, 9}, {9, 15}, {2, 8}, {2, 2}});
+        cairo_move_to(cr, 6.5, 5);
+        cairo_arc(cr, 5.5, 5, 1, 0, 6.2831853);
+        break;
+    case LabelMenu:
+        path({{2, 4}, {14, 4}});
+        path({{2, 8}, {14, 8}});
+        path({{2, 12}, {14, 12}});
+        break;
+    case DeleteLabels:
+        cairo_set_line_width(cr, 2);
+        [[fallthrough]];
+    case Clear:
+        path({{3, 3}, {13, 13}});
+        path({{13, 3}, {3, 13}});
+        break;
+    }
+    cairo_stroke(cr);
+    cairo_restore(cr);
+}
+
+wxBitmap toolBitmap(int action, bool running = false) {
+    auto* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 22, 22);
+    auto* cr = cairo_create(surface);
+    drawToolIcon(cr, action, 3, 3, running);
+    cairo_destroy(cr);
+    cairo_surface_flush(surface);
+    wxImage image(22, 22);
+    image.InitAlpha();
+    const auto* data = cairo_image_surface_get_data(surface);
+    const auto stride = cairo_image_surface_get_stride(surface);
+    for (int y = 0; y < 22; ++y) {
+        const auto* row = reinterpret_cast<const std::uint32_t*>(data + y * stride);
+        for (int x = 0; x < 22; ++x) {
+            const auto pixel = row[x];
+            const auto alpha = pixel >> 24;
+            image.SetAlpha(x, y, alpha);
+            if (alpha) image.SetRGB(x, y, ((pixel >> 16) & 255) * 255 / alpha,
+                                   ((pixel >> 8) & 255) * 255 / alpha, (pixel & 255) * 255 / alpha);
+        }
+    }
+    cairo_surface_destroy(surface);
+    return wxBitmap(image);
+}
+
+class Chart final : public wxPanel {
+public:
+    using Draw = std::function<void(cairo_t*, int, int, CanvasColors)>;
+
+    Chart(wxWindow* parent, Draw draw) : wxPanel(parent), draw_(std::move(draw)) {
+        SetBackgroundStyle(wxBG_STYLE_PAINT);
+        Bind(wxEVT_PAINT, &Chart::paint, this);
+    }
+
+private:
+    void paint(wxPaintEvent&) {
+        wxAutoBufferedPaintDC dc(this);
+        const auto size = GetClientSize();
+        if (size.x <= 0 || size.y <= 0) return;
+        if (size != size_) {
+            surface_.reset(cairo_image_surface_create(CAIRO_FORMAT_RGB24, size.x, size.y));
+            bitmap_ = wxBitmap(size.x, size.y, 24);
+            size_ = size;
+        }
+        if (!surface_ || cairo_surface_status(surface_.get()) != CAIRO_STATUS_SUCCESS || !bitmap_.IsOk()) {
+            dc.SetBackground(wxBrush(GetBackgroundColour()));
+            dc.Clear();
+            return;
+        }
+        auto* cr = cairo_create(surface_.get());
+        const auto colors = canvasColors(*this);
+        ink(cr, colors.background);
+        cairo_paint(cr);
+        draw_(cr, size.x, size.y, colors);
+        cairo_destroy(cr);
+        cairo_surface_flush(surface_.get());
+        const auto* data = cairo_image_surface_get_data(surface_.get());
+        const auto stride = cairo_image_surface_get_stride(surface_.get());
+        {
+            wxNativePixelData pixels(bitmap_);
+            if (pixels) {
+                wxNativePixelData::Iterator row(pixels);
+                for (int y = 0; y < size.y; ++y) {
+                    auto out = row;
+                    const auto* in = reinterpret_cast<const std::uint32_t*>(data + y * stride);
+                    for (int x = 0; x < size.x; ++x, ++out) {
+                        out.Red() = static_cast<unsigned char>(in[x] >> 16);
+                        out.Green() = static_cast<unsigned char>(in[x] >> 8);
+                        out.Blue() = static_cast<unsigned char>(in[x]);
+                    }
+                    row.OffsetY(pixels, 1);
+                }
+            } else {
+                wxImage image(size.x, size.y);
+                auto* out = image.GetData();
+                for (int y = 0; y < size.y; ++y) {
+                    const auto* in = reinterpret_cast<const std::uint32_t*>(data + y * stride);
+                    for (int x = 0; x < size.x; ++x) {
+                        *out++ = static_cast<unsigned char>(in[x] >> 16);
+                        *out++ = static_cast<unsigned char>(in[x] >> 8);
+                        *out++ = static_cast<unsigned char>(in[x]);
+                    }
+                }
+                bitmap_ = wxBitmap(image);
+            }
+        }
+        dc.DrawBitmap(bitmap_, 0, 0);
+    }
+
+    Draw draw_;
+    wxSize size_;
+    std::unique_ptr<cairo_surface_t, decltype(&cairo_surface_destroy)> surface_{nullptr, cairo_surface_destroy};
+    wxBitmap bitmap_;
+};
+
+wxString radioName(RadioBackend backend) {
+    switch (backend) {
+    case RadioBackend::Rigctld: return "rigctld";
+    case RadioBackend::Flrig: return "FLrig";
+    case RadioBackend::OmniRig: return "OmniRig";
+    default: return "CAT off";
+    }
+}
+
+class MainWindow final : public wxFrame {
+public:
+    MainWindow() : wxFrame(nullptr, wxID_ANY, "Morse Skimmer", wxDefaultPosition, wxSize(900, 590)), timer_(this) {
+        SetMinSize(wxSize(620, 380));
+        loadSettings();
+        display_.configure(appearance_);
+        createMenu();
+        auto* body = new wxPanel(this);
+        auto* col = new wxBoxSizer(wxVERTICAL);
+        body->SetSizer(col);
+        createToolbar();
+        createBandmapToolbar(body, col);
+        chart_ = new WaterfallCanvas(body, display_, [this](auto* cr, CanvasColors colors) {
+            display_.paintOverlay(cr, plot_, receiverBand(settings_.mode), channels_, liveId(), receiver_.running(),
+                                  labelOptions(), colors);
+        });
+        col->Add(chart_, 1, wxEXPAND);
+        chart_->Bind(wxEVT_SIZE, [this](wxSizeEvent& e) {
+            updateView(e.GetSize().x, e.GetSize().y);
+            chart_->Refresh(false);
+            e.Skip();
+        });
+        chart_->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent& e) { clickChart(e); });
+        chart_->Bind(wxEVT_LEFT_UP, [this](wxMouseEvent&) {
+            if (chart_->HasCapture()) chart_->ReleaseMouse();
+            dragY_.reset();
+        });
+        chart_->Bind(wxEVT_MOUSE_CAPTURE_LOST, [this](wxMouseCaptureLostEvent&) { dragY_.reset(); });
+        chart_->Bind(wxEVT_MOTION, [this](wxMouseEvent& e) {
+            if (!dragY_) return;
+            pan(e.GetY() - *dragY_);
+            dragY_ = e.GetY();
+        });
+        chart_->Bind(wxEVT_MOUSEWHEEL, [this](wxMouseEvent& e) {
+            wheel_ += e.GetWheelRotation();
+            const int delta = e.GetWheelDelta();
+            if (delta && std::abs(wheel_) >= delta) {
+                pan(wheel_ / delta * 30);
+                wheel_ %= delta;
+            }
+        });
+
+        transcriptPane_ = new wxPanel(body);
+        auto* transcriptLayout = new wxBoxSizer(wxVERTICAL);
+        transcriptHeading_ = new wxStaticText(transcriptPane_, wxID_ANY, "");
+        transcriptLayout->Add(transcriptHeading_, 0, wxEXPAND | wxBOTTOM, 4);
+        transcriptText_ = new wxTextCtrl(transcriptPane_, wxID_ANY, {}, wxDefaultPosition, wxSize(-1, 66),
+                                        wxTE_MULTILINE | wxTE_READONLY | wxTE_RICH2);
+        transcriptText_->SetFont(wxFontInfo(11).Family(wxFONTFAMILY_TELETYPE));
+        transcriptText_->Bind(wxEVT_MOUSEWHEEL, [this](wxMouseEvent& e) {
+            transcriptText_->SetFocus();
+            e.Skip();
+        });
+        transcriptText_->Bind(wxEVT_KILL_FOCUS, [this](wxFocusEvent& e) {
+            updateTranscript(true);
+            e.Skip();
+        });
+        transcriptLayout->Add(transcriptText_, 1, wxEXPAND);
+        transcriptPane_->SetSizer(transcriptLayout);
+        col->Add(transcriptPane_, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 10);
+        transcriptPane_->Hide();
+        auto* root = new wxBoxSizer(wxVERTICAL);
+        root->Add(body, 1, wxEXPAND);
+        SetSizer(root);
+        CreateStatusBar(4);
+        const int widths[] = {155, 135, -1, 125};
+        SetStatusWidths(4, widths);
+        setWindowTransitions(*this, settings_.misc.disableAnimation);
+        try {
+            masterCalls_ = readMasterCalls(settings_.calls);
+        } catch (const std::exception& error) {
+            message_ = wxString::FromUTF8(error.what());
+        }
+        try {
+            network_.configure(settings_.network, settings_.operatorInfo);
+        } catch (const std::exception& error) {
+            message_ = wxString::FromUTF8(error.what());
+        }
+        status();
+        Bind(wxEVT_TIMER, [this](wxTimerEvent&) { tick(); }, timer_.GetId());
+        timer_.Start(15);
+    }
+
+    ~MainWindow() override {
+        timer_.Stop();
+        transcriptText_->SetEvtHandlerEnabled(false);
+    }
+
+private:
+    void createMenu() {
+        auto* file = new wxMenu;
+        file->AppendCheckItem(Capture, "&Start / Stop Receiver\tF2");
+        file->Append(wxID_EXIT, "E&xit");
+        auto* view = new wxMenu;
+        view->AppendCheckItem(Bandmap, "&Bandmap");
+        view->AppendCheckItem(Scope, "Band &Scope\tF3");
+        view->AppendCheckItem(Calls, "&Callsigns\tF4");
+        view->AppendSeparator();
+        view->Append(Waterfall, "&Waterfall Settings...");
+        view->Append(Setup, "&Settings...");
+        view->AppendCheckItem(AlwaysOnTop, "Always on &Top");
+        auto* commands = new wxMenu;
+        commands->Append(ReadDial, "&Read Dial Frequency");
+        commands->Append(Tune, "&Tune at...\tCtrl+F");
+        commands->AppendCheckItem(Blind, "&Blind Mode");
+        commands->Append(Collapse, "Close &Transcript\tEscape");
+        commands->Append(Clear, "R&eset Decode Session");
+        auto* help = new wxMenu;
+        help->Append(DataFolder, "&Data Folder");
+        help->Append(wxID_ABOUT, "&About Morse Skimmer");
+        auto* bar = new wxMenuBar;
+        bar->Append(file, "&File");
+        bar->Append(view, "&View");
+        bar->Append(commands, "&Commands");
+        bar->Append(help, "&Help");
+        SetMenuBar(bar);
+        Bind(wxEVT_MENU, [this](wxCommandEvent& e) { perform(e.GetId()); });
+    }
+
+    void loadSettings() {
+        dataDir_ = wxStandardPaths::Get().GetUserLocalDataDir();
+        wxFileName::Mkdir(dataDir_, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL);
+        config_ = std::make_unique<wxFileConfig>("Morse Skimmer", "", dataDir_ + wxFILE_SEP_PATH + "settings.ini",
+                                                 "", wxCONFIG_USE_LOCAL_FILE);
+        settings_ = readAppSettings(*config_);
+        auto slider = [this](const wxString& name) {
+            return static_cast<int>(std::clamp(config_->ReadLong("/Waterfall/" + name, 50), 0L, 100L));
+        };
+        appearance_ = {slider("Brightness"), slider("Contrast"), slider("Gamma"),
+                       config_->ReadBool("/Waterfall/Color", true)};
+    }
+
+    void status() {
+        SetStatusText(receiver_.running() ? (blind_ ? "Blind mode" : "Receiving") : "Receiver stopped", 0);
+        SetStatusText(wxString::Format("Decoders %zu / %d", channels_.size(), decoderLimit(settings_.misc)), 1);
+        SetStatusText(message_.empty() ? radioName(settings_.radio.backend) : message_, 2);
+        SetStatusText(network_.listening() ? wxString::Format("Telnet users %zu", network_.users()) : "", 3);
+        for (const auto& item : {std::pair{Capture, receiver_.running()}, std::pair{Scope, visible(scope_)},
+                                 std::pair{Calls, visible(calls_)}, std::pair{Blind, blind_},
+                                 std::pair{Bandmap, showBandmap_}, std::pair{AlwaysOnTop, onTop_}})
+            GetMenuBar()->Check(item.first, item.second);
+        toolbar_->ToggleTool(Capture, receiver_.running());
+        toolbar_->ToggleTool(Scope, visible(scope_));
+        toolbar_->ToggleTool(Calls, visible(calls_));
+        toolbar_->ToggleTool(Blind, blind_);
+        if (shownRunning_ != receiver_.running()) {
+            shownRunning_ = receiver_.running();
+            toolbar_->SetToolNormalBitmap(Capture, shownRunning_ ? stopIcon_ : startIcon_);
+            toolbar_->SetToolShortHelp(Capture, shownRunning_ ? "Stop receiver (F2)" : "Start receiver (F2)");
+        }
+        dialButton_->SetLabel(dial_ ? wxString::Format("%.3f kHz", dial_ / 1000.0) : wxString("Read dial"));
+        dialButton_->Enable(!pending_.valid());
+        toolbar_->EnableTool(Tune, !pending_.valid());
+    }
+
+    static bool visible(wxWindow* window) { return window && window->IsShown(); }
+
+    void createToolbar() {
+        toolbar_ = CreateToolBar(wxTB_HORIZONTAL | wxTB_FLAT | wxTB_TEXT);
+        toolbar_->SetToolBitmapSize(wxSize(22, 22));
+        startIcon_ = toolBitmap(Capture);
+        stopIcon_ = toolBitmap(Capture, true);
+        for (const auto& tool : tools) {
+            const auto image = tool.action == Capture ? startIcon_ : toolBitmap(tool.action);
+            if (tool.action == Capture || tool.action == Scope || tool.action == Calls || tool.action == Blind)
+                toolbar_->AddCheckTool(tool.action, tool.label, image, wxNullBitmap, tool.label);
+            else
+                toolbar_->AddTool(tool.action, tool.label, image, tool.label);
+        }
+        toolbar_->AddStretchableSpace();
+        dialButton_ = new wxButton(toolbar_, ReadDial, "Read dial", wxDefaultPosition, wxSize(116, -1));
+        toolbar_->AddControl(dialButton_);
+        dialButton_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { perform(ReadDial); });
+        toolbar_->Realize();
+#ifdef _WIN32
+        wxIcon icon("MORSESKIMMER", wxBITMAP_TYPE_ICO_RESOURCE);
+        if (icon.IsOk()) SetIcon(icon);
+#endif
+    }
+
+    void createBandmapToolbar(wxPanel* body, wxBoxSizer* layout) {
+        auto* row = new wxBoxSizer(wxHORIZONTAL);
+        waterfallHeading_ = new wxStaticText(body, wxID_ANY, "");
+        row->Add(waterfallHeading_, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, 10);
+        bandmapHeading_ = new wxPanel(body);
+        auto* group = new wxBoxSizer(wxHORIZONTAL);
+        auto* title = new wxStaticText(bandmapHeading_, wxID_ANY, "Bandmap");
+        group->Add(title, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, 6);
+        auto* toolbar = new wxToolBar(bandmapHeading_, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+                                      wxTB_HORIZONTAL | wxTB_FLAT | wxTB_NODIVIDER | wxTB_NOALIGN);
+        toolbar->SetToolBitmapSize(FromDIP(wxSize(22, 22)));
+        toolbar->AddCheckTool(FilterLabels, "Filter Labels", toolBitmap(FilterLabels), wxNullBitmap, "Filter Labels");
+        toolbar->AddTool(LabelMenu, "Label Options", toolBitmap(LabelMenu), "Label Options");
+        toolbar->AddSeparator();
+        toolbar->AddTool(DeleteLabels, "Delete All Labels", toolBitmap(DeleteLabels), "Delete All Labels");
+        toolbar->Realize();
+        toolbar->ToggleTool(FilterLabels, filteringLabels_);
+        toolbar->Bind(wxEVT_TOOL, [this](wxCommandEvent& event) {
+            filteringLabels_ = event.IsChecked();
+            chart_->refreshOverlay();
+        }, FilterLabels);
+        toolbar->Bind(wxEVT_TOOL, [this, toolbar](wxCommandEvent&) { showLabelMenu(*toolbar); }, LabelMenu);
+        toolbar->Bind(wxEVT_TOOL, [this](wxCommandEvent&) { perform(DeleteLabels); }, DeleteLabels);
+        group->Add(toolbar, 0, wxALIGN_CENTER_VERTICAL);
+        bandmapHeading_->SetSizer(group);
+        bandmapMinWidth_ = std::max(155, group->GetMinSize().x);
+        row->Add(bandmapHeading_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 10);
+        layout->Add(row, 0, wxEXPAND | wxTOP | wxBOTTOM, 2);
+    }
+
+    BandmapLabelOptions labelOptions() const {
+        auto plan = settings_.misc;
+        plan.cwOnly = true;
+        return {filteringLabels_ ? labelMode_ : BandmapLabelMode::RawText, showReports_,
+                cwDecodeRange(filterBand(settings_), rfOrigin(), rfDirection(), plan)};
+    }
+
+    void showLabelMenu(wxToolBar& toolbar) {
+        wxMenu menu;
+        menu.AppendRadioItem(VerifiedLabels, "Verified Calls");
+        menu.AppendRadioItem(AllLabels, "All Calls");
+        menu.AppendRadioItem(RawLabels, "Raw Text");
+        menu.Check(VerifiedLabels + static_cast<int>(labelMode_), true);
+        menu.AppendSeparator();
+        menu.AppendCheckItem(Show599, "Show 599");
+        menu.Check(Show599, showReports_);
+        menu.Bind(wxEVT_MENU, [this, &toolbar](wxCommandEvent& event) {
+            if (event.GetId() == Show599) showReports_ = event.IsChecked();
+            else {
+                labelMode_ = static_cast<BandmapLabelMode>(event.GetId() - VerifiedLabels);
+                filteringLabels_ = true;
+                toolbar.ToggleTool(FilterLabels, true);
+            }
+            chart_->refreshOverlay();
+        });
+        toolbar.PopupMenu(&menu, FromDIP(28), toolbar.GetClientSize().y);
+    }
+
+    void updateView(int width, int height) {
+        plot_.right = width - 10;
+        const auto bandmapWidth = std::clamp(width / 4, bandmapMinWidth_, std::max(318, bandmapMinWidth_));
+        if (showBandmap_ && bandmapHeading_->GetMinSize().x != bandmapWidth) {
+            bandmapHeading_->SetMinSize(wxSize(bandmapWidth, -1));
+            bandmapHeading_->GetParent()->Layout();
+        }
+        const wxString title = settings_.mode == ReceiverMode::Audio ? "Waterfall  |  Audio Hz" : "Waterfall  |  Offset Hz";
+        if (waterfallHeading_->GetLabel() != title) waterfallHeading_->SetLabel(title);
+        plot_.scaleRight = plot_.right - (showBandmap_ ? bandmapWidth : 0);
+        plot_.waterfallRight = plot_.scaleRight - 60;
+        plot_.frequency.top = 2;
+        plot_.frequency.bottom = std::max(2, height - 8);
+        plot_.frequency.hzPerPixel = settings_.mode == ReceiverMode::Audio ? 8 : 32;
+        const auto band = receiverBand(settings_.mode);
+        const int span = std::max(0, plot_.frequency.bottom - plot_.frequency.top - 1) * plot_.frequency.hzPerPixel;
+        if (!viewInitialized_) {
+            if (settings_.mode == ReceiverMode::Audio && settings_.filterBandwidth > 0)
+                plot_.frequency.bottomHz = settings_.pitch - span / 2;
+            else
+                plot_.frequency.bottomHz = settings_.mode == ReceiverMode::Audio ? band.low : -span / 2;
+            viewInitialized_ = true;
+        }
+        plot_.frequency.bottomHz = std::clamp(plot_.frequency.bottomHz, band.low, std::max(band.low, band.high - span));
+        chart_->setView(plot_, band);
+    }
+
+    void pan(int pixels) {
+        plot_.frequency.bottomHz += pixels * plot_.frequency.hzPerPixel;
+        updateView(chart_->GetClientSize().x, chart_->GetClientSize().y);
+        chart_->Refresh(false);
+    }
+
+    void clickChart(wxMouseEvent& e) {
+        if (wxWindow::FindFocus() == transcriptText_) chart_->SetFocus();
+        const auto y = e.GetY();
+        const auto x = e.GetX();
+        if (y < plot_.frequency.top || y >= plot_.frequency.bottom || x < plot_.left || x >= plot_.right) return;
+        if (x >= plot_.waterfallRight && x < plot_.scaleRight) {
+            dragY_ = y;
+            chart_->CaptureMouse();
+            return;
+        }
+        if (x >= plot_.labelLeft() && x < plot_.labelRight()) {
+            const auto labels = placeBandmapLabels(plot_, channels_, liveId(), labelOptions());
+            const auto label = std::find_if(labels.begin(), labels.end(),
+                                            [y](const auto& row) { return std::abs(row.labelY - y) <= 7; });
+            if (label != labels.end()) {
+                const auto id = channels_[label->channelIndex].id;
+                select(id == liveId() ? 0 : id);
+                return;
+            }
+        }
+        int distance = 9;
+        std::uint64_t chosen = 0;
+        for (const auto& channel : channels_) {
+            const auto row = plot_.frequency.yAt(channel.hz);
+            const auto delta = std::abs(row - y);
+            if (row < plot_.frequency.top || row >= plot_.frequency.bottom || delta >= distance) continue;
+            chosen = channel.id;
+            distance = delta;
+        }
+        if (chosen) select(chosen == liveId() ? 0 : chosen);
+    }
+
+    std::uint64_t liveId() const { return transcript_ && transcriptLive_ ? transcript_->id : 0; }
+
+    void updateTranscript(bool force = false) {
+        if (!transcript_) return;
+        const auto& channel = *transcript_;
+        const auto state = transcriptLive_ ? wxString::FromUTF8(channelStateName(channel.state)) : wxString("Signal ended");
+        auto title = wxString::Format("Transcript  |  %d Hz", channel.hz);
+        if (channel.wpm > 0) title += wxString::Format("  |  %d WPM", channel.wpm);
+        title += "  |  " + state;
+        if (title != transcriptHeading_->GetLabel()) transcriptHeading_->SetLabel(title);
+        if (!force && wxWindow::FindFocus() == transcriptText_) return;
+        const wxString text(channel.text);
+        const bool textChanged = transcriptText_->GetValue() != text;
+        if (!textChanged && transcriptSpans_ == channel.callsignSpans) return;
+        if (textChanged) transcriptText_->ChangeValue(text);
+        const auto end = transcriptText_->GetLastPosition();
+        transcriptText_->SetStyle(0, end, wxTextAttr(transcriptText_->GetForegroundColour()));
+        const wxColour accent(decodedCallTextColor >> 16, (decodedCallTextColor >> 8) & 255,
+                              decodedCallTextColor & 255);
+        const wxTextAttr callsignStyle(accent.ChangeLightness(wxSystemSettings::GetAppearance().IsDark() ? 165 : 100));
+        for (const auto& span : channel.callsignSpans)
+            transcriptText_->SetStyle(span.start, span.start + span.length, callsignStyle);
+        transcriptSpans_ = channel.callsignSpans;
+        if (textChanged) transcriptText_->ShowPosition(end);
+    }
+
+    void select(std::uint64_t id, bool reveal = false) {
+        if (!id) {
+            transcript_.reset();
+            transcriptLive_ = false;
+        } else {
+            const auto channel = std::find_if(channels_.begin(), channels_.end(),
+                                              [id](const Channel& item) { return item.id == id; });
+            if (channel == channels_.end()) return;
+            transcript_ = *channel;
+            transcriptLive_ = true;
+            if (!channel->callsigns.empty() && rfOrigin()) {
+                const auto first = channel->callsigns.substr(0, channel->callsigns.find(L' '));
+                network_.announceSelection(std::string(first.begin(), first.end()),
+                                           rfOrigin() + rfDirection() * channel->hz);
+            }
+        }
+        transcriptPane_->Show(transcript_.has_value());
+        transcriptPane_->GetParent()->Layout();
+        updateTranscript(true);
+        if (transcript_ && reveal) {
+            const auto y = plot_.frequency.yAt(transcript_->hz);
+            if (y < plot_.frequency.top || y >= plot_.frequency.bottom)
+                pan(plot_.frequency.bottom - 1 - (plot_.frequency.bottom - plot_.frequency.top) / 2 -
+                    plot_.frequency.yAt(transcript_->hz));
+        }
+        chart_->refreshOverlay();
+        if (visible(scope_)) scopeChart_->Refresh(false);
+    }
+
+    void updateChannels(std::vector<Channel> next) {
+        const auto origin = rfOrigin();
+        for (auto& channel : next) {
+            channel.verifiedCalls.clear();
+            channel.callsigns.clear();
+            channel.labelColor = 0x19363c;
+            const auto hz = origin ? origin + rfDirection() * channel.hz : 0;
+            for (auto entry = channel.decodedCalls.rbegin(); entry != channel.decodedCalls.rend(); ++entry) {
+                const auto call = normalizeCall(std::string(entry->word.begin(), entry->word.end()));
+                if (!acceptsCall(settings_.calls.level, call, entry->clearCopies, masterCalls_)) continue;
+                if (!channel.verifiedCalls.empty()) {
+                    channel.verifiedCalls += L" ";
+                    channel.callsigns += L" ";
+                } else if (settings_.calls.loggerColors) {
+                    const auto status = loggerStatuses_.find(call);
+                    if (hz && status != loggerStatuses_.end() && std::abs(status->second.first - hz) <= 1000)
+                        channel.labelColor = status->second.second;
+                } else {
+                    channel.labelColor = masterCalls_.count(call) ? 0x21672a :
+                        (entry->clearCopies >= 2 ? 0x215785 : 0x13605b);
+                }
+                if (entry->cq) channel.verifiedCalls += L"CQ ";
+                channel.verifiedCalls += entry->word;
+                channel.callsigns += entry->word;
+                network_.spot(call, hz, channel.snr, channel.wpm, entry->cq, entry->de);
+            }
+        }
+        const bool countChanged = channels_.size() != next.size();
+        const bool overlayChanged = countChanged || !std::equal(next.begin(), next.end(), channels_.begin(),
+            [options = labelOptions()](const Channel& a, const Channel& b) {
+                return a.id == b.id && a.hz == b.hz && a.state == b.state &&
+                       a.verifiedCalls == b.verifiedCalls && a.allCalls == b.allCalls && a.qrl == b.qrl &&
+                       a.report == b.report && a.labelColor == b.labelColor &&
+                       (options.mode != BandmapLabelMode::RawText ||
+                        (a.text == b.text && a.callsignSpans == b.callsignSpans));
+            });
+        const bool listChanged = countChanged || !std::equal(next.begin(), next.end(), channels_.begin(),
+            [](const Channel& a, const Channel& b) {
+                return a.id == b.id && a.hz == b.hz && a.callsigns == b.callsigns && a.labelColor == b.labelColor;
+            });
+        channels_ = std::move(next);
+        if (const auto selected = liveId()) {
+            const auto channel = std::find_if(channels_.begin(), channels_.end(),
+                                              [selected](const Channel& item) { return item.id == selected; });
+            transcriptLive_ = channel != channels_.end();
+            if (transcriptLive_) {
+                if (!channel->text.empty()) *transcript_ = *channel;
+                else {
+                    transcript_->hz = channel->hz;
+                    transcript_->state = channel->state;
+                }
+            }
+            updateTranscript();
+        }
+        if (listChanged) updateCalls();
+        if (countChanged) status();
+        if (overlayChanged) chart_->refreshOverlay();
+    }
+
+    void updateCalls() {
+        if (!visible(calls_)) return;
+        long selected = callsList_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+        const auto id = selected >= 0 ? callsList_->GetItemData(selected) : 0;
+        callsList_->Freeze();
+        callsList_->DeleteAllItems();
+        for (const auto& channel : channels_) {
+            if (channel.callsigns.empty()) continue;
+            const auto row = callsList_->InsertItem(callsList_->GetItemCount(), wxString::Format("%d", channel.hz));
+            callsList_->SetItem(row, 1, wxString(channel.callsigns));
+            const auto color = wxColour(channel.labelColor >> 16, (channel.labelColor >> 8) & 255,
+                                       channel.labelColor & 255);
+            callsList_->SetItemTextColour(row, color.ChangeLightness(wxSystemSettings::GetAppearance().IsDark() ? 165 : 100));
+            callsList_->SetItemPtrData(row, static_cast<wxUIntPtr>(channel.id));
+            if (id == channel.id) callsList_->SetItemState(row, wxLIST_STATE_SELECTED, wxLIST_STATE_SELECTED);
+        }
+        callsList_->Thaw();
+    }
+
+    void toggleTool(int action) {
+        auto*& window = action == Scope ? scope_ : calls_;
+        if (!window) {
+            const bool scope = action == Scope;
+            window = new wxFrame(this, wxID_ANY, scope ? "Band Scope" : "Callsigns", wxDefaultPosition,
+                                 scope ? wxSize(630, 150) : wxSize(335, 380),
+                                 wxCAPTION | wxCLOSE_BOX | wxFRAME_TOOL_WINDOW | (scope ? 0 : wxRESIZE_BORDER));
+            setWindowTransitions(*window, settings_.misc.disableAnimation);
+            if (scope)
+                scopeChart_ = new Chart(window, [this](auto* cr, int w, int h, CanvasColors colors) {
+                    paintBandScope(cr, w, h, receiverBand(settings_.mode), filteredSpectrum(receiver_.spectrum()),
+                                   liveId() ? std::optional<int>(transcript_->hz) : std::nullopt, receiver_.running(),
+                                   colors);
+                });
+            else {
+                callsList_ = new wxListCtrl(window, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+                                            wxLC_REPORT | wxLC_SINGLE_SEL);
+                callsList_->InsertColumn(0, "Frequency (Hz)", wxLIST_FORMAT_LEFT, 105);
+                callsList_->InsertColumn(1, "Callsigns", wxLIST_FORMAT_LEFT, 205);
+                callsList_->Bind(wxEVT_LIST_ITEM_ACTIVATED, [this](wxListEvent& e) {
+                    select(callsList_->GetItemData(e.GetIndex()), true);
+                });
+            }
+            window->Bind(wxEVT_CLOSE_WINDOW, [this, window](wxCloseEvent& e) {
+                if (!e.CanVeto()) { e.Skip(); return; }
+                window->Hide();
+                e.Veto();
+                status();
+            });
+        }
+        window->Show(!window->IsShown());
+        if (window->IsShown() && action == Calls) updateCalls();
+        status();
+    }
+
+    CallsDatabase readMasterCalls(const CallsSettings& calls) const {
+        CallsDatabase result;
+        const auto add = [&](const wxString& file) {
+            const auto path = std::filesystem::u8path(file.ToStdString(wxConvUTF8));
+            auto entries = loadMasterCalls(path);
+            result.merge(entries);
+        };
+        const auto scpFile = dataDir_ + wxFILE_SEP_PATH + "SuperCheckPartial.scp";
+        if (wxFileName::FileExists(scpFile)) add(scpFile);
+        if (!calls.masterFile.empty()) add(wxString(calls.masterFile));
+        else {
+            const auto defaultFile = dataDir_ + wxFILE_SEP_PATH + "Master.dta";
+            if (wxFileName::FileExists(defaultFile)) add(defaultFile);
+        }
+        return result;
+    }
+
+    int rfDirection() const {
+        return settings_.mode == ReceiverMode::Audio && settings_.lowerSideband ? -1 : 1;
+    }
+
+    std::int64_t rfOrigin() const {
+        if (settings_.mode == ReceiverMode::SoftRock) return settings_.centerHz;
+        return !dialReadFailed_ && dial_ > settings_.pitch ? dial_ - rfDirection() * settings_.pitch : 0;
+    }
+
+    Receiver::DecodeRange decoderRange() const {
+        return cwDecodeRange(filterBand(settings_), rfOrigin(), rfDirection(), settings_.misc);
+    }
+
+    Receiver::Spectrum filteredSpectrum(Receiver::Spectrum spectrum) const {
+        if (settings_.mode != ReceiverMode::Audio || settings_.filterBandwidth == 0) return spectrum;
+        const auto source = receiverBand(settings_.mode);
+        const auto filter = filterBand(settings_);
+        for (std::size_t i = 0; i < spectrum.size(); ++i) {
+            const double hz = source.low + (source.high - source.low) * static_cast<double>(i) / (spectrum.size() - 1);
+            if (hz < filter.low || hz >= filter.high) spectrum[i] = 0;
+        }
+        return spectrum;
+    }
+
+    void applyDecodeRange(bool rfChanged = false) {
+        if (!receiver_.running()) return;
+        const bool rebuilt = receiver_.configureDecoder(decoderRange(), decoderLimit(settings_.misc));
+        if (rfChanged && !rebuilt) receiver_.resetDecoders();
+        if (rebuilt || rfChanged) {
+            updateChannels({});
+            chart_->refreshOverlay();
+        }
+    }
+
+    void setup() {
+        settingsOpen_ = true;
+        const auto close = std::unique_ptr<bool, void(*)(bool*)>(&settingsOpen_, [](bool* open) { *open = false; });
+        showAppSettings(*this, settings_, [this](AppSettings next) {
+            auto database = readMasterCalls(next.calls);
+            const auto previous = settings_;
+            const auto previousOrigin = rfOrigin();
+            const auto previousDirection = rfDirection();
+            const auto previousBand = filterBand(previous);
+            network_.configure(next.network, next.operatorInfo);
+            writeAppSettings(*config_, next);
+            if (!config_->Flush()) {
+                writeAppSettings(*config_, previous);
+                network_.configure(previous.network, previous.operatorInfo);
+                throw std::runtime_error("Could not save settings.");
+            }
+            const bool audioChanged = next.mode != previous.mode || next.desktopAudio != previous.desktopAudio ||
+                (next.desktopAudio ? next.playbackId != previous.playbackId : next.inputName != previous.inputName);
+            const auto radioOptions = [](const RadioSettings& radio) {
+                return std::tie(radio.backend, radio.host, radio.port, radio.rig);
+            };
+            if (radioOptions(previous.radio) != radioOptions(next.radio)) {
+                dial_ = 0;
+                ++radioGeneration_;
+            }
+            settings_ = std::move(next);
+            const auto newBand = filterBand(settings_);
+            const bool filterChanged = previousBand.low != newBand.low || previousBand.high != newBand.high;
+            masterCalls_ = std::move(database);
+            if (!settings_.network.telnet || !settings_.network.commands) loggerStatuses_.clear();
+            message_.clear();
+            nextDialRead_ = {};
+            setWindowTransitions(*this, settings_.misc.disableAnimation);
+            if (scope_) setWindowTransitions(*scope_, settings_.misc.disableAnimation);
+            if (calls_) setWindowTransitions(*calls_, settings_.misc.disableAnimation);
+            const bool restart = audioChanged && receiver_.running();
+            try {
+                if (audioChanged) {
+                    receiver_.stop();
+                    updateChannels({});
+                    display_.clear();
+                    viewInitialized_ = false;
+                }
+                if (filterChanged && !audioChanged) {
+                    display_.clear();
+                    viewInitialized_ = false;
+                }
+                if (restart) start();
+                else applyDecodeRange(previousOrigin != rfOrigin() || previousDirection != rfDirection());
+                updateChannels(receiver_.channels());
+            } catch (const std::exception& error) {
+                receiver_.stop();
+                updateChannels({});
+                message_ = wxString::FromUTF8(error.what());
+            }
+        }, [this] {
+            masterCalls_ = readMasterCalls(settings_.calls);
+            updateChannels(receiver_.channels());
+        });
+    }
+
+    void waterfallSettings() {
+        const auto original = appearance_;
+        wxDialog dialog(this, wxID_ANY, "Waterfall Settings");
+        setWindowTransitions(dialog, settings_.misc.disableAnimation);
+        auto* layout = new wxBoxSizer(wxVERTICAL);
+        const auto slider = [&](const wxString& label, int value) {
+            layout->Add(new wxStaticText(&dialog, wxID_ANY, label), 0, wxALL, 8);
+            auto* field = new wxSlider(&dialog, wxID_ANY, value, 0, 100, wxDefaultPosition, wxSize(265, -1));
+            layout->Add(field, 0, wxLEFT | wxRIGHT | wxEXPAND, 10);
+            return field;
+        };
+        auto* brightness = slider("Brightness", original.brightness);
+        auto* contrast = slider("Contrast", original.contrast);
+        auto* gamma = slider("Gamma", original.gamma);
+        auto* palette = new wxCheckBox(&dialog, wxID_ANY, "Color palette");
+        palette->SetValue(original.color);
+        layout->Add(palette, 0, wxALL, 10);
+        const auto preview = [&](wxCommandEvent&) {
+            appearance_ = {brightness->GetValue(), contrast->GetValue(), gamma->GetValue(), palette->GetValue()};
+            display_.configure(appearance_);
+            chart_->Refresh(false);
+        };
+        for (auto* field : {brightness, contrast, gamma}) field->Bind(wxEVT_SLIDER, preview);
+        palette->Bind(wxEVT_CHECKBOX, preview);
+        layout->Add(dialog.CreateSeparatedButtonSizer(wxOK | wxCANCEL), 0, wxALL | wxEXPAND, 8);
+        dialog.SetSizerAndFit(layout);
+        if (dialog.ShowModal() != wxID_OK) {
+            appearance_ = original;
+            display_.configure(original);
+            return;
+        }
+        config_->Write("/Waterfall/Brightness", static_cast<long>(appearance_.brightness));
+        config_->Write("/Waterfall/Contrast", static_cast<long>(appearance_.contrast));
+        config_->Write("/Waterfall/Gamma", static_cast<long>(appearance_.gamma));
+        config_->Write("/Waterfall/Color", appearance_.color);
+        if (!config_->Flush()) throw std::runtime_error("Could not save waterfall settings.");
+    }
+
+    void start() {
+        int input = -1;
+        if (!settings_.desktopAudio && !settings_.inputName.empty()) {
+            for (const auto& candidate : audioInputs()) {
+                auto name = wxString::FromUTF8(candidate.name);
+                if (name.empty()) name = wxString(candidate.name.c_str(), wxConvLibc);
+                if (name.ToStdWstring() == settings_.inputName) { input = candidate.index; break; }
+            }
+            if (input < 0) throw std::runtime_error("The selected recording device is unavailable.");
+        }
+        const auto playback = settings_.desktopAudio ? std::optional(settings_.playbackId) : std::nullopt;
+        receiver_.start(input, settings_.mode, decoderRange(), decoderLimit(settings_.misc), playback);
+        display_.clear();
+        nextDialRead_ = {};
+    }
+
+    void request(std::int64_t hz, bool automatic = false, bool remote = false) {
+        if (pending_.valid()) return;
+        if (settings_.radio.backend == RadioBackend::None) { setup(); return; }
+        pending_ = std::async(std::launch::async, radioFrequency, settings_.radio, hz);
+        pendingRadioGeneration_ = radioGeneration_;
+        automaticRead_ = automatic;
+        quietRadioRequest_ = automatic || remote;
+        if (!automatic) message_ = hz ? "Tuning receiver..." : "Reading dial...";
+    }
+
+    std::string networkCommand(const std::string& command) {
+        if (settingsOpen_) return "Settings are open.";
+        try {
+            std::istringstream tokens(command);
+            tokens.imbue(std::locale::classic());
+            std::string name;
+            tokens >> name;
+            const auto atEnd = [&] { return (tokens >> std::ws).eof(); };
+            const auto frequency = [&](double scale) {
+                double value = 0;
+                if (!(tokens >> value) || !std::isfinite(value) || value < 1.0 / scale || value > 1e11 / scale)
+                    throw std::runtime_error("Invalid frequency.");
+                return static_cast<std::int64_t>(std::llround(value * scale));
+            };
+            if (name == "SKIMMER/START" && atEnd()) {
+                if (!receiver_.running()) start();
+                status();
+                chart_->Refresh(false);
+                return "Receiver started.";
+            }
+            if (name == "SKIMMER/STOP" && atEnd()) {
+                receiver_.stop();
+                updateChannels({});
+                status();
+                chart_->Refresh(false);
+                return "Receiver stopped.";
+            }
+            if (name == "SKIMMER/QSY") {
+                const auto hz = frequency(1000);
+                if (!atEnd()) return "Usage: SKIMMER/QSY <kHz>";
+                if (pending_.valid()) return "CAT request in progress.";
+                if (settings_.radio.backend == RadioBackend::None) return "CAT is disabled.";
+                if (settings_.radio.backend == RadioBackend::OmniRig) return "Confirm OmniRig tuning in Morse Skimmer.";
+                request(hz, false, true);
+                status();
+                return "Tuning requested.";
+            }
+            if (name == "SKIMMER/LO_FREQ") {
+                if (settings_.mode != ReceiverMode::SoftRock) return "Select SoftRock I/Q to set the center frequency.";
+                const auto hz = frequency(1);
+                if (!atEnd()) return "Usage: SKIMMER/LO_FREQ <Hz>";
+                const auto previous = settings_.centerHz;
+                settings_.centerHz = hz;
+                try { applyDecodeRange(previous != hz); }
+                catch (...) { settings_.centerHz = previous; throw; }
+                updateChannels(receiver_.channels());
+                return "I/Q center frequency set for this session.";
+            }
+            if (name == "SKIMMER/SETT" && atEnd()) {
+                const auto span = decoderRange();
+                const auto origin = rfOrigin();
+                std::ostringstream response;
+                response.imbue(std::locale::classic());
+                constexpr const char* levels[] = {"vlMinimal", "vlNormal", "vlAggressive", "vlParanoid"};
+                response << "SETT: " << levels[static_cast<int>(settings_.calls.level)] << ' ';
+                if (settings_.network.cqOnly) response << "CQ ";
+                if (span && origin) {
+                    const auto a = origin + rfDirection() * span->first;
+                    const auto b = origin + rfDirection() * span->second;
+                    response << std::fixed << std::setprecision(1)
+                             << std::min(a, b) / 1000.0 << '-' << std::max(a, b) / 1000.0;
+                } else response << "0.0-0.0";
+                return response.str();
+            }
+            if (name == "SKIMMER/STATUS") {
+                std::string call, state;
+                tokens >> call;
+                const auto hz = frequency(1000);
+                tokens >> state;
+                static const std::map<std::string, unsigned> colors{
+                    {"DUPE", 0x57666c}, {"NEWCTY", 0xa72123}, {"BNDCTY", 0x895607}, {"NOTCFM", 0x215785}};
+                const auto found = colors.find(state);
+                if (!plausibleCall(call) || found == colors.end() || !atEnd())
+                    return "Usage: SKIMMER/STATUS <callsign> <kHz> <DUPE|NEWCTY|BNDCTY|NOTCFM>";
+                if (loggerStatuses_.size() >= 1024 && !loggerStatuses_.count(call))
+                    loggerStatuses_.erase(loggerStatuses_.begin());
+                loggerStatuses_[call] = {hz, found->second};
+                updateChannels(channels_);
+                return "Callsign status updated.";
+            }
+            return "Unknown SKIMMER command.";
+        } catch (const std::exception& error) {
+            return error.what();
+        }
+    }
+
+    void perform(int action) {
+        try {
+            switch (action) {
+            case wxID_EXIT: Close(); return;
+            case Capture:
+                if (receiver_.running()) { receiver_.stop(); updateChannels({}); }
+                else start();
+                break;
+            case Scope:
+            case Calls: toggleTool(action); return;
+            case Bandmap:
+                showBandmap_ = !showBandmap_;
+                bandmapHeading_->Show(showBandmap_);
+                bandmapHeading_->GetParent()->Layout();
+                break;
+            case AlwaysOnTop:
+                onTop_ = !onTop_;
+                SetWindowStyleFlag(onTop_ ? GetWindowStyleFlag() | wxSTAY_ON_TOP
+                                          : GetWindowStyleFlag() & ~wxSTAY_ON_TOP);
+                break;
+            case Blind:
+                receiver_.setDecoding(blind_);
+                blind_ = !blind_;
+                updateChannels({});
+                break;
+            case Clear: receiver_.reset(); display_.clear(); updateChannels({}); select(0); break;
+            case DeleteLabels: receiver_.resetDecoders(); updateChannels({}); break;
+            case Collapse: select(0); return;
+            case Setup: if (!settingsOpen_ && (!pending_.valid() || automaticRead_)) setup(); break;
+            case Waterfall: waterfallSettings(); break;
+            case ReadDial: request(0); break;
+            case Tune: {
+                if (pending_.valid()) break;
+                if (settings_.radio.backend == RadioBackend::None) { setup(); break; }
+                wxTextEntryDialog dialog(this, "Dial frequency (Hz)", "Tune Receiver",
+                                         dial_ ? wxString::Format("%lld", static_cast<long long>(dial_)) : wxString{});
+                setWindowTransitions(dialog, settings_.misc.disableAnimation);
+                if (dialog.ShowModal() != wxID_OK) break;
+                wxLongLong_t hz;
+                if (!dialog.GetValue().ToLongLong(&hz) || hz < 1 || hz > 100000000000LL)
+                    throw std::runtime_error("Enter a positive frequency in hertz, up to 100 GHz.");
+                if (settings_.radio.backend != RadioBackend::OmniRig ||
+                    wxMessageBox("OmniRig will tune in simplex mode. Continue?", "Tune with OmniRig",
+                                 wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this) == wxYES)
+                    request(hz);
+                break;
+            }
+            case DataFolder: wxLaunchDefaultApplication(dataDir_); break;
+            case wxID_ABOUT:
+                wxMessageBox("Morse Skimmer " MS_VERSION "\nCopyright © 2026 Gong BI1XJT <BI1XJT@rad1o.cn>\n"
+                             "GPL-3.0-or-later · CW decoding by libmorsedec", "About Morse Skimmer", wxOK, this);
+                break;
+            default: return;
+            }
+        } catch (const std::exception& error) {
+            wxMessageBox(wxString::FromUTF8(error.what()), "Morse Skimmer", wxOK | wxICON_WARNING, this);
+        }
+        status();
+        updateView(chart_->GetClientSize().x, chart_->GetClientSize().y);
+        if (visible(scope_)) scopeChart_->Refresh(false);
+    }
+
+    void tick() {
+        const auto before = network_.users();
+        network_.poll([this](const std::string& command) { return networkCommand(command); });
+        if (network_.users() != before) status();
+        const auto now = std::chrono::steady_clock::now();
+        try {
+            if (receiver_.poll()) {
+                const auto& frames = receiver_.spectrumFrames();
+                for (const auto& frame : frames) display_.append(filteredSpectrum(frame));
+                if (now >= nextChannelRead_) {
+                    updateChannels(receiver_.channels());
+                    nextChannelRead_ = now + std::chrono::milliseconds(75);
+                }
+                if (!frames.empty()) {
+                    network_.spectrum(filteredSpectrum(frames.back()), receiverBand(settings_.mode), rfOrigin(), rfDirection());
+                    chart_->Refresh(false);
+                    if (visible(scope_) && now >= nextScopePaint_) {
+                        scopeChart_->Refresh(false);
+                        nextScopePaint_ = now + std::chrono::milliseconds(30);
+                    }
+                }
+            }
+        } catch (const std::exception& error) {
+            receiver_.stop();
+            updateChannels({});
+            status();
+            wxMessageBox(wxString::FromUTF8(error.what()), "Audio input", wxOK | wxICON_WARNING, this);
+        }
+        if (pending_.valid() && pending_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            try {
+                const auto updated = pending_.get();
+                if (pendingRadioGeneration_ == radioGeneration_) {
+                    if (dial_ != updated) {
+                        dial_ = updated;
+                        dialReadFailed_ = false;
+                        applyDecodeRange(true);
+                    } else if (dialReadFailed_) {
+                        dialReadFailed_ = false;
+                        applyDecodeRange(true);
+                    }
+                    if (!automaticRead_) message_ = "Dial ready";
+                }
+            } catch (const std::exception& error) {
+                if (pendingRadioGeneration_ == radioGeneration_) {
+                    const bool lostOrigin = rfOrigin() != 0 && settings_.mode == ReceiverMode::Audio;
+                    dialReadFailed_ = true;
+                    if (lostOrigin) {
+                        try { applyDecodeRange(true); }
+                        catch (const std::exception&) { receiver_.stop(); updateChannels({}); }
+                    }
+                    if (!quietRadioRequest_)
+                        wxMessageBox(wxString::FromUTF8(error.what()), "CAT control", wxOK | wxICON_WARNING, this);
+                    if (!automaticRead_) message_ = "Radio request failed";
+                }
+            }
+            nextDialRead_ = now + (dialReadFailed_ ? std::chrono::seconds(5) : std::chrono::seconds(1));
+            status();
+        }
+        if (!settingsOpen_ && !pending_.valid() && now >= nextDialRead_ && receiver_.running() &&
+            settings_.mode == ReceiverMode::Audio && settings_.radio.backend != RadioBackend::None &&
+            (network_.listening() || settings_.network.spectrum || settings_.misc.cwOnly)) {
+            request(0, true);
+        }
+    }
+
+    Receiver receiver_;
+    SignalDisplay display_;
+    AppSettings settings_;
+    SkimmerNetwork network_;
+    CallsDatabase masterCalls_;
+    std::map<std::string, std::pair<std::int64_t, unsigned>> loggerStatuses_;
+    WaterfallSettings appearance_;
+    wxString dataDir_, message_;
+    std::unique_ptr<wxFileConfig> config_;
+    wxTimer timer_;
+    WaterfallCanvas* chart_ = nullptr;
+    Chart* scopeChart_ = nullptr;
+    wxToolBar* toolbar_ = nullptr;
+    wxButton* dialButton_ = nullptr;
+    wxBitmap startIcon_, stopIcon_;
+    bool shownRunning_ = false;
+    wxFrame *scope_ = nullptr, *calls_ = nullptr;
+    wxListCtrl* callsList_ = nullptr;
+    wxPanel* transcriptPane_ = nullptr;
+    wxPanel* bandmapHeading_ = nullptr;
+    wxStaticText* waterfallHeading_ = nullptr;
+    wxStaticText* transcriptHeading_ = nullptr;
+    wxTextCtrl* transcriptText_ = nullptr;
+    bool showBandmap_ = true, onTop_ = false, blind_ = false, viewInitialized_ = false, transcriptLive_ = false;
+    BandmapLayout plot_;
+    int bandmapMinWidth_ = 155;
+    BandmapLabelMode labelMode_ = BandmapLabelMode::VerifiedCalls;
+    bool filteringLabels_ = true, showReports_ = false;
+    std::optional<int> dragY_;
+    int wheel_ = 0;
+    std::vector<Channel> channels_;
+    std::optional<Channel> transcript_;
+    std::vector<CallsignSpan> transcriptSpans_;
+    std::future<std::int64_t> pending_;
+    std::int64_t dial_ = 0;
+    unsigned pendingRadioGeneration_ = 0, radioGeneration_ = 0;
+    bool settingsOpen_ = false, automaticRead_ = false, quietRadioRequest_ = false, dialReadFailed_ = false;
+    std::chrono::steady_clock::time_point nextChannelRead_, nextScopePaint_, nextDialRead_;
+};
+
+class MorseSkimmerApp final : public wxApp {
+public:
+    bool OnInit() override {
+        SetAppName("Morse Skimmer");
+        auto* frame = new MainWindow;
+        frame->Show();
+        return true;
+    }
+};
+} // namespace
+
+wxIMPLEMENT_APP(MorseSkimmerApp);
