@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <functional>
 #include <future>
 #include <iomanip>
@@ -29,7 +30,51 @@
 #include <stdexcept>
 #include <tuple>
 
+#ifdef __linux__
+#include <cerrno>
+#include <cstdio>
+#include <fcntl.h>
+#endif
+
 namespace {
+#ifdef __linux__
+wxString xdgAppDirectory(const wxString& variable, const wxString& fallback) {
+    wxString base;
+    if (!wxGetEnv(variable, &base) || !wxFileName::DirName(base).IsAbsolute())
+        base = wxFileName::GetHomeDir() + fallback;
+    return wxFileName::DirName(base).GetPathWithSep() + "morseskimmer";
+}
+
+void importLegacyFile(const wxString& source, const wxString& destination) {
+    namespace fs = std::filesystem;
+    const auto from = fs::u8path(source.ToStdString(wxConvUTF8));
+    const auto to = fs::u8path(destination.ToStdString(wxConvUTF8));
+    if (fs::exists(to) || !fs::is_regular_file(from)) return;
+
+    const auto temporaryName = wxFileName::CreateTempFileName(destination + ".import-");
+    if (temporaryName.empty()) throw std::runtime_error("Could not stage a file for the XDG directory.");
+    const auto temporary = fs::u8path(temporaryName.ToStdString(wxConvUTF8));
+    try {
+        fs::copy_file(from, temporary, fs::copy_options::overwrite_existing);
+        fs::last_write_time(temporary, fs::last_write_time(from));
+        // Publish the complete file without replacing a file another instance just created.
+        if (renameat2(AT_FDCWD, temporary.c_str(), AT_FDCWD, to.c_str(), RENAME_NOREPLACE) == 0)
+            return;
+        const auto error = errno;
+        if (error == ENOSYS || error == EINVAL || error == EOPNOTSUPP)
+            fs::copy_file(temporary, to, fs::copy_options::skip_existing);
+        else if (error != EEXIST)
+            throw fs::filesystem_error("Could not import the legacy file", from, to,
+                                       std::error_code(error, std::generic_category()));
+    } catch (...) {
+        std::error_code ignored;
+        fs::remove(temporary, ignored);
+        throw;
+    }
+    fs::remove(temporary);
+}
+#endif
+
 enum Action {
     Capture = wxID_HIGHEST + 1, Scope, Calls, Blind, Waterfall, Setup, ReadDial, Tune,
     Clear, Collapse, Bandmap, AlwaysOnTop, DataFolder,
@@ -347,9 +392,24 @@ private:
     }
 
     void loadSettings() {
-        dataDir_ = wxStandardPaths::Get().GetUserLocalDataDir();
+        const auto legacyDir = wxStandardPaths::Get().GetUserLocalDataDir();
+#ifdef __linux__
+        const auto configDir = xdgAppDirectory("XDG_CONFIG_HOME", "/.config");
+        dataDir_ = xdgAppDirectory("XDG_DATA_HOME", "/.local/share");
+        for (const auto& dir : {configDir, dataDir_}) {
+            if (!wxFileName::DirExists(dir) && !wxFileName::Mkdir(dir, 0700, wxPATH_MKDIR_FULL) &&
+                !wxFileName::DirExists(dir))
+                throw std::runtime_error("Could not create " + dir.ToStdString(wxConvUTF8) + ".");
+        }
+        importLegacyFile(legacyDir + "/settings.ini", configDir + "/settings.ini");
+        importLegacyFile(legacyDir + "/SuperCheckPartial.scp", dataDir_ + "/SuperCheckPartial.scp");
+        importLegacyFile(legacyDir + "/Master.dta", dataDir_ + "/Master.dta");
+#else
+        const auto& configDir = legacyDir;
+        dataDir_ = legacyDir;
         wxFileName::Mkdir(dataDir_, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL);
-        config_ = std::make_unique<wxFileConfig>("Morse Skimmer", "", dataDir_ + wxFILE_SEP_PATH + "settings.ini",
+#endif
+        config_ = std::make_unique<wxFileConfig>("Morse Skimmer", "", configDir + wxFILE_SEP_PATH + "settings.ini",
                                                  "", wxCONFIG_USE_LOCAL_FILE);
         settings_ = readAppSettings(*config_);
         auto slider = [this](const wxString& name) {
@@ -705,7 +765,7 @@ private:
             auto entries = loadMasterCalls(path);
             result.merge(entries);
         };
-        const auto scpFile = dataDir_ + wxFILE_SEP_PATH + "SuperCheckPartial.scp";
+        const auto scpFile = superCheckPartialPath();
         if (wxFileName::FileExists(scpFile)) add(scpFile);
         if (!calls.masterFile.empty()) add(wxString(calls.masterFile));
         else {
@@ -713,6 +773,10 @@ private:
             if (wxFileName::FileExists(defaultFile)) add(defaultFile);
         }
         return result;
+    }
+
+    wxString superCheckPartialPath() const {
+        return dataDir_ + wxFILE_SEP_PATH + "SuperCheckPartial.scp";
     }
 
     int rfDirection() const {
@@ -752,7 +816,7 @@ private:
     void setup() {
         settingsOpen_ = true;
         const auto close = std::unique_ptr<bool, void(*)(bool*)>(&settingsOpen_, [](bool* open) { *open = false; });
-        showAppSettings(*this, settings_, [this](AppSettings next) {
+        showAppSettings(*this, settings_, superCheckPartialPath(), [this](AppSettings next) {
             auto database = readMasterCalls(next.calls);
             const auto previous = settings_;
             const auto previousOrigin = rfOrigin();
@@ -1134,9 +1198,14 @@ class MorseSkimmerApp final : public wxApp {
 public:
     bool OnInit() override {
         SetAppName("Morse Skimmer");
-        auto* frame = new MainWindow;
-        frame->Show();
-        return true;
+        try {
+            auto* frame = new MainWindow;
+            frame->Show();
+            return true;
+        } catch (const std::exception& error) {
+            wxMessageBox(wxString::FromUTF8(error.what()), "Morse Skimmer", wxOK | wxICON_ERROR);
+            return false;
+        }
     }
 };
 } // namespace

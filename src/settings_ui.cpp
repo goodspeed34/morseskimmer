@@ -7,7 +7,6 @@
 #include <wx/notebook.h>
 #include <wx/progdlg.h>
 #include <wx/spinctrl.h>
-#include <wx/stdpaths.h>
 #include <wx/wfstream.h>
 #ifdef _WIN32
 #include <windows.h>
@@ -271,6 +270,7 @@ void setWindowTransitions(wxTopLevelWindow& window, bool disabled) {
 }
 
 void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
+                     const wxString& scpFile,
                      const std::function<void(AppSettings)>& apply,
                      const std::function<void()>& callsUpdated) {
     wxDialog dialog(&parent, wxID_ANY, "Settings", wxDefaultPosition, wxDefaultSize,
@@ -442,7 +442,6 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
         wxDefaultPosition, wxDefaultSize, wxFLP_OPEN | wxFLP_USE_TEXTCTRL);
     calls.row("Custom callsign file", database);
     calls.section("Super Check Partial");
-    const auto scpFile = wxStandardPaths::Get().GetUserLocalDataDir() + wxFILE_SEP_PATH + "SuperCheckPartial.scp";
     auto* scpRow = new wxBoxSizer(wxHORIZONTAL);
     auto* scpTime = new wxStaticText(calls.parent(), wxID_ANY, "");
     auto* scpUpdate = new wxButton(calls.parent(), wxID_ANY, "Update");

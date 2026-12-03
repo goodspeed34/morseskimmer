@@ -108,6 +108,12 @@ remaining compatibility gaps.
 
 ## Settings
 
+On Linux, settings live in `${XDG_CONFIG_HOME:-~/.config}/morseskimmer/settings.ini`
+and callsign databases live in `${XDG_DATA_HOME:-~/.local/share}/morseskimmer/`.
+**Help → Data Folder** opens the callsign directory. On launch, Morse Skimmer
+copies legacy settings and callsign databases from `~/.Morse Skimmer` when
+their corresponding XDG files are missing.
+
 | Tab | Options |
 | --- | --- |
 | **Audio** | Choose a recording input or a desktop playback output on Windows and Linux. On macOS, select a virtual loopback input if your audio system provides one. |
