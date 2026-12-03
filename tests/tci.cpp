@@ -1,0 +1,254 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "../src/receiver.h"
+
+#include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/steady_timer.hpp>
+#include <boost/beast/core.hpp>
+#include <boost/beast/websocket.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <future>
+#include <iostream>
+#include <stdexcept>
+#include <thread>
+
+namespace {
+namespace net = boost::asio;
+namespace beast = boost::beast;
+namespace ws = beast::websocket;
+using tcp = net::ip::tcp;
+using namespace std::chrono_literals;
+
+constexpr int initialDial = 14030000, initialDds = 14031000, nextDial = 14032000, nextDds = 14033000;
+
+void require(bool condition, const char* message) {
+    if (!condition) throw std::runtime_error(message);
+}
+
+class MockTci {
+public:
+    MockTci(unsigned short port, bool test) : scripted(test), listener(io, {net::ip::address_v4::loopback(), port}) {}
+    unsigned short port() const { return listener.local_endpoint().port(); }
+
+    void serveOne() {
+        io.restart();
+        stopped = mono = formatSet = false;
+        rate = 0;
+        phase = 0;
+        socket = std::make_unique<ws::stream<tcp::socket>>(listener.accept());
+        socket->accept();
+        send("protocol:ExpertSDR3,2.1;device:Mock SunSDR2;ready;");
+        read();
+        io.run();
+        socket.reset();
+        if (scripted) require(stopped, "Client did not send the selected stream stop command.");
+    }
+
+private:
+    void send(const std::string& text) {
+        socket->text(true);
+        socket->write(net::buffer(text));
+    }
+
+    void read() {
+        socket->async_read(incoming, [this](auto error, std::size_t size) {
+            if (error == ws::error::closed || error == net::error::eof || error == net::error::connection_reset) {
+                timer.cancel();
+                return;
+            }
+            if (error) throw boost::system::system_error(error);
+            const auto command = beast::buffers_to_string(incoming.data());
+            incoming.consume(size);
+            if (!scripted) std::cout << command << std::endl;
+            handle(command);
+            read();
+        });
+    }
+
+    void handle(const std::string& command) {
+        const auto colon = command.find(':');
+        const auto name = command.substr(0, colon);
+        const auto args = command.substr(colon + 1, command.size() - colon - 2);
+        if (name == "VFO") {
+            if (const auto split = args.find(',', 2); split != std::string::npos) {
+                dial = std::stoi(args.substr(split + 1));
+                send("VFO:" + args + ";");
+                if (scripted && iq) send("DDS:" + args.substr(0, 1) + "," + std::to_string(nextDds) + ";");
+            } else {
+                send("VFO:" + args + "," + std::to_string(dial) + ";");
+            }
+        } else if (name == "DDS") {
+            send("DDS:" + args + "," + std::to_string(initialDds) + ";");
+        } else if (name == "MODULATION") {
+            send("MODULATION:" + args + ",CW;");
+        } else if (name == "AUDIO_STREAM_CHANNELS") {
+            require(args == "1", "AF did not request mono.");
+            mono = true;
+            send("AUDIO_STREAM_CHANNELS:1;");
+        } else if (name == "AUDIO_STREAM_SAMPLE_TYPE") {
+            require(args == "float32", "AF did not configure the sample format.");
+            formatSet = true;
+        } else if (name == "IQ_SAMPLERATE" || name == "AUDIO_SAMPLERATE") {
+            rate = std::stoi(args);
+            if (scripted && name == "AUDIO_SAMPLERATE") {
+                require(rate == 24000, "Wrong requested AF sample rate.");
+                rate = 12000; // exercise the server returning a different supported rate
+            }
+            send(name + ":" + std::to_string(rate) + ";");
+        } else if (name == "IQ_START" || name == "AUDIO_START") {
+            iq = name == "IQ_START";
+            receiver = std::stoi(args);
+            require(rate && (iq || (mono && formatSet)), "Stream started before configuration.");
+            if (scripted) {
+                require(receiver == (iq ? 1 : 0), "Wrong receiver number.");
+                if (iq) require(rate == 384000, "Wrong requested I/Q sample rate.");
+                // Inject traffic for a different receiver, a different stream type and a truncated packet.
+                writePacket(1 - receiver, iq ? 0 : 1, 2, false, 0);
+                writePacket(receiver, iq ? 1 : 0, 2, false, 0);
+                writePacket(receiver, iq ? 0 : 1, 2, true, 0);
+            }
+            tick();
+        } else if (name == "IQ_STOP" || name == "AUDIO_STOP") {
+            require(name == (iq ? "IQ_STOP" : "AUDIO_STOP") && args == std::to_string(receiver),
+                    "Wrong stream stop command.");
+            stopped = true;
+            timer.cancel();
+        } else {
+            throw std::runtime_error("Unexpected command: " + command);
+        }
+    }
+
+    void tick() {
+        for (int remaining = rate / 100; remaining > 0;) {
+            const int frames = std::min(remaining, 2048);
+            writePacket(receiver, iq ? 0 : 1, iq ? 2 : 1, false, phase, frames);
+            remaining -= frames;
+        }
+        timer.expires_after(10ms);
+        timer.async_wait([this](auto error) { if (!error) tick(); });
+    }
+
+    void writePacket(int rx, int type, int channels, bool truncated, double initialPhase, int frames = 128) {
+        const bool legacy = scripted && iq && rx == receiver && type == 0;
+        const bool int16 = scripted && !iq;
+        const int width = int16 ? 2 : 4;
+        const auto length = frames * channels;
+        const auto payload = truncated ? 0 : (int16 ? 16384 : width * length);
+        std::vector<unsigned char> packet(64 + payload);
+        const auto write = [&](int index, unsigned value, int bytes) {
+            for (int i = 0; i < bytes; ++i) packet[index + i] = (value >> (8 * i)) & 255;
+        };
+        write(0, rx, 4);
+        write(4, rate, 4);
+        write(8, int16 ? 0 : 3, 4);
+        write(20, legacy ? frames : length, 4);
+        write(24, type, 4);
+        write(28, legacy ? 0 : channels, 4);
+        if (!truncated) {
+            // AF uses a 700 Hz tone. I/Q uses a -1800 Hz tone to expose I/Q reversal.
+            const auto step = 6.283185307179586 * (iq ? -1800 : 700) / rate;
+            for (int i = 0; i < frames; ++i) {
+                const auto angle = initialPhase + i * step;
+                for (int ch = 0; ch < channels; ++ch) {
+                    const float value = 0.3f * (ch == 0 ? std::cos(angle) : std::sin(angle));
+                    unsigned bits;
+                    if (int16) bits = static_cast<unsigned>(std::lround(value * 32768));
+                    else std::memcpy(&bits, &value, sizeof(bits));
+                    write(64 + width * (i * channels + ch), bits, width);
+                }
+            }
+            if (rx == receiver && type == (iq ? 0 : 1))
+                phase = std::remainder(initialPhase + frames * step, 6.283185307179586);
+        }
+        socket->binary(true);
+        socket->write(net::buffer(packet));
+    }
+
+    const bool scripted;
+    net::io_context io;
+    tcp::acceptor listener;
+    net::steady_timer timer{io};
+    std::unique_ptr<ws::stream<tcp::socket>> socket;
+    beast::flat_buffer incoming;
+    int rate = 0, receiver = 0, dial = initialDial;
+    double phase = 0;
+    bool iq = false, mono = false, formatSet = false, stopped = false;
+};
+
+template <typename Poll>
+void waitFor(Poll poll, const char* message) {
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (poll()) return;
+        std::this_thread::sleep_for(2ms);
+    }
+    throw std::runtime_error(message);
+}
+
+void testCapture(bool iq) {
+    MockTci mock(0, true);
+    auto server = std::async(std::launch::async, [&] { mock.serveOne(); });
+    TciSettings settings;
+    settings.port = mock.port();
+    settings.receiver = iq ? 1 : 0;
+    settings.iqSampleRate = 384000;
+    settings.afSampleRate = 24000;
+    auto capture = std::make_unique<TciCapture>(settings, iq);
+    waitFor([&] {
+        capture->service();
+        return capture->ready();
+    }, "TCI capture did not start.");
+    const int rate = capture->sampleRate();
+    require(rate == (iq ? 384000 : 12000), "Wrong actual sample rate.");
+    require(capture->dialFrequency() == initialDial, "Initial VFO was not read.");
+    if (iq) require(capture->centerFrequency() == initialDds, "I/Q did not use DDS as its RF center.");
+    else require(capture->modulation() == "CW", "AF modulation was not read.");
+
+    auto receiver = std::make_unique<Receiver>();
+    const auto mode = iq ? ReceiverMode::TciIq : ReceiverMode::TciAf;
+    const auto band = receiverBand(mode);
+    receiver->start(-1, mode, {{band.low, band.high}}, decoderCapacity, AudioSource::Recording,
+                    {}, rate, std::move(capture));
+
+    waitFor([&] {
+        receiver->tci()->service();
+        return receiver->poll() && !receiver->spectrumFrames().empty();
+    }, "Receiver did not produce a spectrum.");
+    const auto& spectrum = receiver->spectrum();
+    const auto peak = std::max_element(spectrum.begin(), spectrum.end() - 1) - spectrum.begin();
+    const double peakHz = band.low + (band.high - band.low) * static_cast<double>(peak) / (spectrum.size() - 1);
+    require(std::abs(peakHz - (iq ? -1800 : 700)) < 140, "Spectrum peak has the wrong frequency.");
+
+    auto* tci = receiver->tci();
+    const auto revision = tci->tuningRevision();
+    tci->requestFrequency(nextDial);
+    waitFor([&] {
+        tci->service();
+        return tci->dialFrequency() == nextDial && tci->tuningRevision() != revision;
+    }, "Tuning did not update the stream metadata.");
+    if (iq) require(tci->centerFrequency() == nextDds, "DDS update did not move the I/Q center.");
+
+    receiver->stop();
+    server.get();
+}
+}
+
+int main(int argc, char** argv) {
+    try {
+        if (argc >= 2 && std::string(argv[1]) == "--serve") {
+            const int port = argc >= 3 ? std::stoi(argv[2]) : 40001;
+            require(port > 0 && port <= 65535, "Invalid mock server port.");
+            MockTci mock(static_cast<unsigned short>(port), false);
+            std::cout << "Mock TCI listening on 127.0.0.1:" << mock.port() << std::endl;
+            while (true) mock.serveOne();
+        }
+        testCapture(false);
+        testCapture(true);
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

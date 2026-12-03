@@ -692,6 +692,8 @@ inline constexpr char kThirdPartyLicenses[] = R"THIRDPARTY(
   rendering. [Cairo MSYS2 source and packaging](https://packages.msys2.org/base/mingw-w64-cairo)
 - [PortAudio](https://www.portaudio.com/) supplies audio capture under its
   permissive license. [PortAudio MSYS2 source and packaging](https://packages.msys2.org/base/mingw-w64-portaudio)
+- [Boost.Beast and Boost.Asio](https://www.boost.org/) provide the TCI WebSocket
+  transport under the [Boost Software License 1.0](https://www.boost.org/LICENSE_1_0.txt).
 - [MinGW-w64 winpthreads](https://www.mingw-w64.org/) supplies the Windows
   threading runtime. Its notice is included in release archives as
   `WINPTHREADS-COPYING`.

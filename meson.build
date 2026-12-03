@@ -24,10 +24,11 @@ if windows
   cairo = declare_dependency(dependencies: [cairo, cpp.find_library('iconv', static: true)])
 endif
 audio = dependency('portaudio-2.0', static: windows)
-sources = files('src/wx_main.cpp', 'src/receiver.cpp', 'src/cairo_display.cpp', 'src/gl_waterfall.cpp',
-                'src/bandmap_labels.cpp', 'src/settings.cpp', 'src/settings_ui.cpp', 'src/network.cpp',
-                'src/desktop_audio.cpp', 'src/sdr_console.cpp')
-deps = [decoder.get_variable('morsedec_dep'), cairo, audio, dependency('threads')]
+sources = files('src/wx_main.cpp', 'src/cairo_display.cpp', 'src/gl_waterfall.cpp',
+                'src/settings.cpp', 'src/settings_ui.cpp', 'src/network.cpp', 'src/sdr_console.cpp')
+receiver_sources = files('src/receiver.cpp', 'src/bandmap_labels.cpp', 'src/desktop_audio.cpp', 'src/tci.cpp')
+boost = dependency('boost', version: '>=1.74')
+deps = [decoder.get_variable('morsedec_dep'), cairo, audio, dependency('threads'), boost]
 args = []
 link_args = []
 subsystem = 'console'
@@ -61,7 +62,7 @@ if windows
       depend_files: files('src/morseskimmer.manifest', 'src/icons/app.ico'))
   sources += files('src/radio.cpp')
   sources += rc
-  args = ['-DUNICODE', '-D_UNICODE', '-DNOMINMAX', '-DWIN32_LEAN_AND_MEAN',
+  args = ['-Wa,-mbig-obj', '-DUNICODE', '-D_UNICODE', '-DNOMINMAX', '-DWIN32_LEAN_AND_MEAN',
           '-DWINVER=0x0601', '-D_WIN32_WINNT=0x0601', '-DCAIRO_WIN32_STATIC_BUILD']
   link_args = ['-static', '-static-libgcc', '-static-libstdc++']
   subsystem = 'windows,6.01'
@@ -75,11 +76,12 @@ else
   sources += files('src/radio_posix.cpp')
   if host_machine.system() == 'linux'
     deps += dependency('libpulse')
-    sources += files('src/desktop_audio_pulse.cpp')
+    receiver_sources += files('src/desktop_audio_pulse.cpp')
   endif
 endif
 
-executable('MorseSkimmer', sources, include_directories: include_directories('.'),
+receiver_lib = static_library('receiver', receiver_sources, cpp_args: args, dependencies: deps)
+executable('MorseSkimmer', sources, link_with: receiver_lib, include_directories: include_directories('.'),
            cpp_args: args, link_args: link_args, dependencies: deps,
            win_subsystem: subsystem, install: true)
 
@@ -88,3 +90,7 @@ bandmap_test = executable('test-bandmap', 'tests/bandmap.cpp', 'src/cairo_displa
                           cpp_args: windows ? ['-DCAIRO_WIN32_STATIC_BUILD', '-DNOMINMAX'] : [],
                           link_args: windows ? ['-static'] : [])
 test('bandmap', bandmap_test)
+
+tci_test = executable('test-tci', 'tests/tci.cpp', link_with: receiver_lib,
+                      dependencies: deps, cpp_args: args, link_args: link_args)
+test('tci', tci_test, timeout: 20)

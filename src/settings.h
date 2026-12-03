@@ -45,6 +45,7 @@ struct AppSettings {
     int sampleRate = defaultAudioSampleRate;
     RadioSettings radio;
     SdrConsoleSettings sdrConsole;
+    TciSettings tci;
     int pitch = 600;
     int filterBandwidth = 0;
     bool lowerSideband = false;

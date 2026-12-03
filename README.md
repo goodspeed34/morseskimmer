@@ -34,7 +34,8 @@ Cairo dependencies, libmorsedec, FFTW, and PortAudio link into one executable.
 ```sh
 pacman -S --needed git mingw-w64-x86_64-gcc mingw-w64-x86_64-meson \
   mingw-w64-x86_64-ninja mingw-w64-x86_64-pkgconf mingw-w64-x86_64-fftw \
-  mingw-w64-x86_64-portaudio mingw-w64-x86_64-cairo mingw-w64-x86_64-wxwidgets3.2-msw
+  mingw-w64-x86_64-portaudio mingw-w64-x86_64-cairo mingw-w64-x86_64-wxwidgets3.2-msw \
+  mingw-w64-x86_64-boost
 meson setup build --buildtype=release -Dprefer_static=true \
   -Dwx_prefix="$(cygpath -m "$MINGW_PREFIX")"
 meson compile -C build MorseSkimmer
@@ -46,7 +47,8 @@ from PowerShell. Keep the generated DLL beside `MorseSkimmer.exe`.
 
 For Linux and macOS, provide a wxWidgets 3.2 or later SDK with OpenGL and networking enabled
 and `wx-config` on `PATH`. Also install the development packages for Cairo,
-FFTW3 single precision, PortAudio, and libcurl. Linux needs an OpenGL
+FFTW3 single precision, PortAudio, libcurl, and Boost 1.74 or later (the
+Beast and Asio headers, provided by `libboost-dev` on Debian and Ubuntu). Linux needs an OpenGL
 development package and the PulseAudio client development package
 (`libpulse-dev` on Debian and Ubuntu). macOS uses the system OpenGL framework.
 
@@ -81,6 +83,14 @@ build, extract that revision into `subprojects/libmorsedec` before setup.
    Start the radio and Data Repeater in SDR Console, then set
    the repeater host and TCP port in Morse Skimmer. The defaults are
    `127.0.0.1:50050` and local UDP port `50051`. Tune the radio in SDR Console.
+   **TCI AF (SunSDR2 AF)** decodes the selected receiver’s audio from 100–3000 Hz.
+   For CW, match the pitch and sideband to ExpertSDR. TCI reports the dial
+   frequency and modulation for RF mapping.
+   **TCI IQ (SunSDR2 IQ)** decodes offsets from −12 to +12 kHz around the DDS
+   center reported by ExpertSDR. The Tune command controls VFO A in both modes.
+   Enable the TCI server in ExpertSDR and set the host, port, RX1 or RX2, and
+   sample rate on **Radio**. The default endpoint is `127.0.0.1:40001`. Start
+   the selected receiver in ExpertSDR before starting capture in Morse Skimmer.
    Set **Filter bandwidth** on the Radio tab to restrict the displayed and
    decoded audio range around the CW pitch. Enter 0 for the full audio range.
    On Windows and Linux, choose **Desktop playback (loopback)** on **Audio**
@@ -126,6 +136,21 @@ remaining compatibility gaps.
 | [Hamlib rigctld](https://hamlib.sourceforge.net/html/rigctld.1.html) | Start `rigctld` with your radio settings and enter its host and port. The default is `127.0.0.1:4532`. |
 | [FLrig](https://www.w1hkj.org/files/flrig/flrig-help.pdf) | Enable FLrig's XML-RPC server and enter its host and port. The default is `127.0.0.1:12345`. |
 | [Afreet OmniRig](https://dxatlas.com/OmniRIG/) | Windows only. Install and configure OmniRig v1, then choose Rig 1 or Rig 2. Tune uses OmniRig's simplex operation, which switches the radio out of split mode. |
+
+### Try TCI with the mock server
+
+Build and run the loopback mock, then start either TCI mode with the default
+host and port. The mock streams a 700 Hz AF tone or a −1800 Hz I/Q tone and
+prints the commands it receives.
+
+```sh
+meson compile -C build test-tci
+./build/test-tci --serve
+```
+
+Pass a port after `--serve` to use a different endpoint. Run
+`meson test -C build tci --print-errorlogs` to verify both streams, sample
+format and rate handling, tuning, and stream shutdown.
 
 ## Settings
 

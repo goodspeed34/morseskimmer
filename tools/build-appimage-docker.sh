@@ -15,7 +15,7 @@
 #   --out-dir DIR     Directory that receives the AppImage (default: dist)
 #   --tag NAME        Tag for the application image (default: morseskimmer-appimage)
 #   --builder-tag NAME
-#                     Tag for the builder image (default: morseskimmer-builder:22.04)
+#                     Tag for the builder image (default: morseskimmer-builder:22.04-v2)
 #   --rebuild-builder Rebuild the builder image even when it already exists
 #   --proxy URL       Proxy for the container's downloads, such as
 #                     http://127.0.0.1:7890. Defaults to http_proxy/https_proxy.
@@ -32,7 +32,7 @@ set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 out_dir=dist
 tag=morseskimmer-appimage
-builder_tag=morseskimmer-builder:22.04
+builder_tag=morseskimmer-builder:22.04-v2
 no_cache=0
 keep_image=0
 rebuild_builder=0

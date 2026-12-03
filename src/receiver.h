@@ -2,6 +2,7 @@
 #pragma once
 
 #include "desktop_audio.h"
+#include "tci.h"
 
 #include <fftw3.h>
 #include <morsedec.h>
@@ -16,7 +17,20 @@
 #include <vector>
 
 constexpr int decoderCapacity = 32;
-enum class ReceiverMode { Audio, SdrIq, SdrConsole };
+enum class ReceiverMode { Audio, SdrIq, SdrConsole, TciAf, TciIq };
+
+constexpr bool isAudioMode(ReceiverMode mode) {
+    return mode == ReceiverMode::Audio || mode == ReceiverMode::TciAf;
+}
+
+constexpr bool isTciMode(ReceiverMode mode) {
+    return mode == ReceiverMode::TciAf || mode == ReceiverMode::TciIq;
+}
+
+constexpr bool isLocalMode(ReceiverMode mode) {
+    return mode == ReceiverMode::Audio || mode == ReceiverMode::SdrIq;
+}
+
 enum class AudioSource { Recording, Desktop, Application };
 
 inline constexpr int defaultAudioSampleRate = 48000;
@@ -25,7 +39,11 @@ inline constexpr std::array audioSampleRates{
 };
 
 inline bool supportsSampleRate(ReceiverMode mode, long rate) {
-    return (mode == ReceiverMode::Audio || rate >= 32000) &&
+    if (mode == ReceiverMode::TciAf)
+        return std::find(tciAfSampleRates.begin(), tciAfSampleRates.end(), rate) != tciAfSampleRates.end();
+    if (mode == ReceiverMode::TciIq)
+        return std::find(tciIqSampleRates.begin(), tciIqSampleRates.end(), rate) != tciIqSampleRates.end();
+    return (isAudioMode(mode) || rate >= 32000) &&
            std::find(audioSampleRates.begin(), audioSampleRates.end(), rate) != audioSampleRates.end();
 }
 
@@ -34,7 +52,7 @@ struct ReceiverBand {
 };
 
 constexpr ReceiverBand receiverBand(ReceiverMode mode) {
-    return mode == ReceiverMode::Audio ? ReceiverBand{100, 3000, 500}
+    return isAudioMode(mode) ? ReceiverBand{100, 3000, 500}
                                        : ReceiverBand{-12000, 12000, 4000};
 }
 
@@ -89,6 +107,7 @@ public:
     void start(int device, ReceiverMode mode, DecodeRange range, int capacity,
                AudioSource source = AudioSource::Recording, const std::wstring& playbackId = {},
                int sampleRate = defaultAudioSampleRate, std::unique_ptr<DesktopAudioCapture> stream = {});
+    TciCapture* tci() const { return dynamic_cast<TciCapture*>(playback_.get()); }
     std::int64_t centerFrequency() { return playback_ ? playback_->centerFrequency() : 0; }
     bool configureDecoder(DecodeRange range, int capacity);
     void stop();
@@ -103,8 +122,8 @@ public:
 private:
     static constexpr int defaultFftSize = 4096;
     static constexpr int defaultDisplayHop = 512;
-    static constexpr int maxFftSize = defaultFftSize * audioSampleRates.back() / defaultAudioSampleRate;
-    static constexpr int maxDisplayHop = defaultDisplayHop * audioSampleRates.back() / defaultAudioSampleRate;
+    static constexpr int maxFftSize = defaultFftSize * tciIqSampleRates.back() / defaultAudioSampleRate;
+    static constexpr int maxDisplayHop = defaultDisplayHop * tciIqSampleRates.back() / defaultAudioSampleRate;
     PaStream* input_ = nullptr;
     std::unique_ptr<DesktopAudioCapture> playback_;
     morsedec_decoder_t* decoder_ = nullptr;

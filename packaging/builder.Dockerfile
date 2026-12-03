@@ -101,7 +101,7 @@ ARG GTK_PLUGIN_COMMIT
 ARG http_proxy
 ARG https_proxy
 
-# libcairo2-dev libcurl4-openssl-dev libfftw3-dev libpulse-dev portaudio19-dev are the
+# libboost-dev libcairo2-dev libcurl4-openssl-dev libfftw3-dev libpulse-dev portaudio19-dev are the
 # project's own dependencies; libgtk-3-dev arrives with the wx stage.
 #
 # The rest is what linuxdeploy and its GTK plugin shell out to:
@@ -121,7 +121,7 @@ ARG https_proxy
 RUN apt-get update \
  && apt-get install --yes --no-install-recommends \
       dpkg-dev file git ninja-build patchelf pkg-config python3-pip squashfs-tools \
-      libcairo2-dev libcurl4-openssl-dev libfftw3-dev libpulse-dev portaudio19-dev \
+      libboost-dev libcairo2-dev libcurl4-openssl-dev libfftw3-dev libpulse-dev portaudio19-dev \
       libgdk-pixbuf2.0-bin libglib2.0-bin libgtk-3-bin gtk-update-icon-cache \
  && rm -rf /var/lib/apt/lists/*
 

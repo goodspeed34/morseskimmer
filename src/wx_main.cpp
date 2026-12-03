@@ -450,30 +450,45 @@ private:
                        config_->ReadBool("/Waterfall/Color", true)};
     }
 
+    bool capturing() const { return receiver_.running() || connectingTci_; }
+
+    void stop() {
+        connectingTci_.reset();
+        receiver_.stop();
+    }
+
     void status() {
-        SetStatusText(receiver_.running() ? (blind_ ? "Blind mode" : "Receiving") : "Receiver stopped", 0);
+        const wxString state = connectingTci_ ? "Connecting to TCI…" :
+                               receiver_.running() ? (blind_ ? "Blind mode" : "Receiving") : "Receiver stopped";
+        SetStatusText(state, 0);
         SetStatusText(wxString::Format("Decoders %zu / %d", channels_.size(), decoderLimit(settings_.misc)), 1);
         const bool console = settings_.mode == ReceiverMode::SdrConsole;
-        SetStatusText(message_.empty() ? (console ? wxString("SDRConsole V3") : radioName(settings_.radio.backend)) : message_, 2);
+        const bool tciMode = isTciMode(settings_.mode);
+        wxString radio = radioName(settings_.radio.backend);
+        if (console) radio = "SDRConsole V3";
+        else if (tciMode) radio = settings_.mode == ReceiverMode::TciAf ? "TCI AF" : "TCI IQ";
+        SetStatusText(message_.empty() ? radio : message_, 2);
         SetStatusText(network_.listening() ? wxString::Format("Telnet users %zu", network_.users()) : "", 3);
-        for (const auto& item : {std::pair{Capture, receiver_.running()}, std::pair{Scope, visible(scope_)},
+        for (const auto& item : {std::pair{Capture, capturing()}, std::pair{Scope, visible(scope_)},
                                  std::pair{Calls, visible(calls_)}, std::pair{Blind, blind_},
                                  std::pair{Bandmap, showBandmap_}, std::pair{AlwaysOnTop, onTop_}})
             GetMenuBar()->Check(item.first, item.second);
-        toolbar_->ToggleTool(Capture, receiver_.running());
+        toolbar_->ToggleTool(Capture, capturing());
         toolbar_->ToggleTool(Scope, visible(scope_));
         toolbar_->ToggleTool(Calls, visible(calls_));
         toolbar_->ToggleTool(Blind, blind_);
-        if (shownRunning_ != receiver_.running()) {
-            shownRunning_ = receiver_.running();
+        if (shownRunning_ != capturing()) {
+            shownRunning_ = capturing();
             toolbar_->SetToolNormalBitmap(Capture, shownRunning_ ? stopIcon_ : startIcon_);
             toolbar_->SetToolShortHelp(Capture, shownRunning_ ? "Stop receiver (F2)" : "Start receiver (F2)");
         }
-        const auto frequency = console ? rfOrigin() : dial_;
+        const auto* tci = receiver_.tci();
+        const auto frequency = console ? rfOrigin() : tciMode ? (tci ? tci->dialFrequency() : 0) : dial_;
         dialButton_->SetLabel(frequency ? wxString::Format("%.3f kHz", frequency / 1000.0)
                                         : wxString(console ? "Center frequency" : "Read dial"));
-        dialButton_->Enable(!console && !pending_.valid());
-        toolbar_->EnableTool(Tune, !console && !pending_.valid());
+        const bool canTune = !console && !pending_.valid() && (!tciMode || tci);
+        dialButton_->Enable(canTune);
+        toolbar_->EnableTool(Tune, canTune);
     }
 
     static bool visible(wxWindow* window) { return window && window->IsShown(); }
@@ -566,20 +581,20 @@ private:
             bandmapHeading_->SetMinSize(wxSize(bandmapWidth, -1));
             bandmapHeading_->GetParent()->Layout();
         }
-        const wxString title = settings_.mode == ReceiverMode::Audio ? "Waterfall  |  Audio Hz" : "Waterfall  |  Offset Hz";
+        const wxString title = isAudioMode(settings_.mode) ? "Waterfall  |  Audio Hz" : "Waterfall  |  Offset Hz";
         if (waterfallHeading_->GetLabel() != title) waterfallHeading_->SetLabel(title);
         plot_.scaleRight = plot_.right - (showBandmap_ ? bandmapWidth : 0);
         plot_.waterfallRight = plot_.scaleRight - 60;
         plot_.frequency.top = 2;
         plot_.frequency.bottom = std::max(2, height - 8);
-        plot_.frequency.hzPerPixel = settings_.mode == ReceiverMode::Audio ? 8 : 32;
+        plot_.frequency.hzPerPixel = isAudioMode(settings_.mode) ? 8 : 32;
         const auto band = receiverBand(settings_.mode);
         const int span = std::max(0, plot_.frequency.bottom - plot_.frequency.top - 1) * plot_.frequency.hzPerPixel;
         if (!viewInitialized_) {
-            if (settings_.mode == ReceiverMode::Audio && settings_.filterBandwidth > 0)
+            if (isAudioMode(settings_.mode) && settings_.filterBandwidth > 0)
                 plot_.frequency.bottomHz = settings_.pitch - span / 2;
             else
-                plot_.frequency.bottomHz = settings_.mode == ReceiverMode::Audio ? band.low : -span / 2;
+                plot_.frequency.bottomHz = isAudioMode(settings_.mode) ? band.low : -span / 2;
             viewInitialized_ = true;
         }
         plot_.frequency.bottomHz = std::clamp(plot_.frequency.bottomHz, band.low, std::max(band.low, band.high - span));
@@ -814,11 +829,28 @@ private:
     }
 
     int rfDirection() const {
-        return settings_.mode == ReceiverMode::Audio && settings_.lowerSideband ? -1 : 1;
+        if (!isAudioMode(settings_.mode)) return 1;
+        if (const auto* tci = receiver_.tci()) {
+            const auto& mode = tci->modulation();
+            if (mode == "LSB" || mode == "DIGL" || mode == "CWL") return -1;
+            if (mode == "USB" || mode == "DIGU" || mode == "CWU") return 1;
+        }
+        return settings_.lowerSideband ? -1 : 1;
     }
 
     std::int64_t rfOrigin() const {
-        if (settings_.mode == ReceiverMode::SdrConsole) return receiver_.running() ? sdrCenter_ : 0;
+        if (settings_.mode == ReceiverMode::SdrConsole || settings_.mode == ReceiverMode::TciIq)
+            return receiver_.running() ? sdrCenter_ : 0;
+        if (settings_.mode == ReceiverMode::TciAf) {
+            const auto* tci = receiver_.tci();
+            if (!tci || !tci->dialFrequency()) return 0;
+            const auto& mode = tci->modulation();
+            if (mode == "USB" || mode == "LSB" || mode == "DIGU" || mode == "DIGL")
+                return tci->dialFrequency();
+            if (mode.empty() || mode == "CW" || mode == "CWU" || mode == "CWL")
+                return tci->dialFrequency() - rfDirection() * settings_.pitch;
+            return 0; // AF modes with both sidebands do not give an unambiguous RF frequency.
+        }
         const auto dial = dialReadFailed_ ? 0 : dial_;
         if (settings_.mode == ReceiverMode::SdrIq) return settings_.centerHz ? settings_.centerHz : dial;
         return dial > settings_.pitch ? dial - rfDirection() * settings_.pitch : 0;
@@ -829,7 +861,7 @@ private:
     }
 
     Receiver::Spectrum filteredSpectrum(Receiver::Spectrum spectrum) const {
-        if (settings_.mode != ReceiverMode::Audio || settings_.filterBandwidth == 0) return spectrum;
+        if (!isAudioMode(settings_.mode) || settings_.filterBandwidth == 0) return spectrum;
         const auto source = receiverBand(settings_.mode);
         const auto filter = filterBand(settings_);
         for (std::size_t i = 0; i < spectrum.size(); ++i) {
@@ -873,15 +905,26 @@ private:
             const auto consoleOptions = [](const SdrConsoleSettings& console) {
                 return std::tie(console.host, console.port, console.listener, console.dllPath);
             };
-            const bool console = next.mode == ReceiverMode::SdrConsole;
-            const bool audioChanged = next.mode != previous.mode || next.sampleRate != previous.sampleRate ||
-                (console ? consoleOptions(next.sdrConsole) != consoleOptions(previous.sdrConsole)
-                         : next.audioSource != previous.audioSource || inputSelection(next) != inputSelection(previous));
+            const auto tciOptions = [](const AppSettings& settings) {
+                const auto& tci = settings.tci;
+                const int rate = settings.mode == ReceiverMode::TciIq ? tci.iqSampleRate : tci.afSampleRate;
+                return std::tuple{tci.host, tci.port, tci.receiver, rate};
+            };
+            bool audioChanged = next.mode != previous.mode;
+            if (isTciMode(next.mode)) {
+                audioChanged |= tciOptions(next) != tciOptions(previous);
+            } else {
+                audioChanged |= next.sampleRate != previous.sampleRate;
+                if (next.mode == ReceiverMode::SdrConsole)
+                    audioChanged |= consoleOptions(next.sdrConsole) != consoleOptions(previous.sdrConsole);
+                else
+                    audioChanged |= next.audioSource != previous.audioSource || inputSelection(next) != inputSelection(previous);
+            }
             const auto radioOptions = [](const RadioSettings& radio) {
                 return std::tie(radio.backend, radio.host, radio.port, radio.rig);
             };
             if (radioOptions(previous.radio) != radioOptions(next.radio) ||
-                console != (previous.mode == ReceiverMode::SdrConsole)) {
+                isLocalMode(next.mode) != isLocalMode(previous.mode)) {
                 dial_ = 0;
                 ++radioGeneration_;
             }
@@ -895,10 +938,10 @@ private:
             setWindowTransitions(*this, settings_.misc.disableAnimation);
             if (scope_) setWindowTransitions(*scope_, settings_.misc.disableAnimation);
             if (calls_) setWindowTransitions(*calls_, settings_.misc.disableAnimation);
-            const bool restart = audioChanged && receiver_.running();
+            const bool restart = audioChanged && capturing();
             try {
                 if (audioChanged) {
-                    receiver_.stop();
+                    stop();
                     updateChannels({});
                     display_.clear();
                     viewInitialized_ = false;
@@ -911,7 +954,7 @@ private:
                 else applyDecodeRange(previousOrigin != rfOrigin() || previousDirection != rfDirection());
                 updateChannels(receiver_.channels());
             } catch (const std::exception& error) {
-                receiver_.stop();
+                stop();
                 updateChannels({});
                 message_ = wxString::FromUTF8(error.what());
             }
@@ -959,9 +1002,26 @@ private:
         if (!config_->Flush()) throw std::runtime_error("Could not save waterfall settings.");
     }
 
+    void finishTciStart() {
+        sdrCenter_ = connectingTci_->centerFrequency();
+        tciRevision_ = connectingTci_->tuningRevision();
+        tciDial_ = connectingTci_->dialFrequency();
+        const int rate = connectingTci_->sampleRate();
+        receiver_.start(-1, settings_.mode, {}, decoderLimit(settings_.misc),
+                        AudioSource::Recording, {}, rate, std::move(connectingTci_));
+        applyDecodeRange();
+        display_.clear();
+        status();
+    }
+
     void start() {
+        if (capturing()) return;
+        if (isTciMode(settings_.mode)) {
+            connectingTci_ = std::make_unique<TciCapture>(settings_.tci, settings_.mode == ReceiverMode::TciIq);
+            message_.clear();
+            return;
+        }
         if (settings_.mode == ReceiverMode::SdrConsole) {
-            if (receiver_.running()) return;
             sdrCenter_ = 0;
             auto stream = openSdrConsole(settings_.sdrConsole, settings_.sampleRate);
             receiver_.start(-1, settings_.mode, decoderRange(), decoderLimit(settings_.misc),
@@ -989,6 +1049,10 @@ private:
     void request(std::int64_t hz, bool automatic = false, bool remote = false) {
         if (pending_.valid()) return;
         if (settings_.mode == ReceiverMode::SdrConsole) return;
+        if (isTciMode(settings_.mode)) {
+            if (auto* tci = receiver_.tci()) tci->requestFrequency(hz);
+            return;
+        }
         if (settings_.radio.backend == RadioBackend::None) { setup(); return; }
         pending_ = std::async(std::launch::async, radioFrequency, settings_.radio, hz);
         pendingRadioGeneration_ = radioGeneration_;
@@ -1012,13 +1076,13 @@ private:
                 return static_cast<std::int64_t>(std::llround(value * scale));
             };
             if (name == "SKIMMER/START" && atEnd()) {
-                if (!receiver_.running()) start();
+                start();
                 status();
                 chart_->Refresh(false);
-                return "Receiver started.";
+                return connectingTci_ ? "TCI receiver connecting." : "Receiver started.";
             }
             if (name == "SKIMMER/STOP" && atEnd()) {
-                receiver_.stop();
+                stop();
                 updateChannels({});
                 status();
                 chart_->Refresh(false);
@@ -1029,6 +1093,11 @@ private:
                 if (!atEnd()) return "Usage: SKIMMER/QSY <kHz>";
                 if (settings_.mode == ReceiverMode::SdrConsole) return "Tune the radio in SDR Console.";
                 if (pending_.valid()) return "CAT request in progress.";
+                if (isTciMode(settings_.mode)) {
+                    if (!receiver_.tci()) return "Start the TCI receiver before tuning.";
+                    request(hz, false, true);
+                    return "Tuning requested.";
+                }
                 if (settings_.radio.backend == RadioBackend::None) return "CAT is disabled.";
                 if (settings_.radio.backend == RadioBackend::OmniRig) return "Confirm OmniRig tuning in Morse Skimmer.";
                 request(hz, false, true);
@@ -1090,7 +1159,7 @@ private:
             switch (action) {
             case wxID_EXIT: Close(); return;
             case Capture:
-                if (receiver_.running()) { receiver_.stop(); updateChannels({}); }
+                if (capturing()) { stop(); updateChannels({}); }
                 else start();
                 break;
             case Scope:
@@ -1119,15 +1188,17 @@ private:
             case Tune: {
                 if (pending_.valid()) break;
                 if (settings_.mode == ReceiverMode::SdrConsole) break;
-                if (settings_.radio.backend == RadioBackend::None) { setup(); break; }
+                if (isTciMode(settings_.mode) && !receiver_.tci()) break;
+                if (isLocalMode(settings_.mode) && settings_.radio.backend == RadioBackend::None) { setup(); break; }
+                const auto dial = receiver_.tci() ? receiver_.tci()->dialFrequency() : dial_;
                 wxTextEntryDialog dialog(this, "Dial frequency (Hz)", "Tune Receiver",
-                                         dial_ ? wxString::Format("%lld", static_cast<long long>(dial_)) : wxString{});
+                                         dial ? wxString::Format("%lld", static_cast<long long>(dial)) : wxString{});
                 setWindowTransitions(dialog, settings_.misc.disableAnimation);
                 if (dialog.ShowModal() != wxID_OK) break;
                 wxLongLong_t hz;
                 if (!dialog.GetValue().ToLongLong(&hz) || hz < 1 || hz > 100000000000LL)
                     throw std::runtime_error("Enter a positive frequency in hertz, up to 100 GHz.");
-                if (settings_.radio.backend != RadioBackend::OmniRig ||
+                if (isTciMode(settings_.mode) || settings_.radio.backend != RadioBackend::OmniRig ||
                     wxMessageBox("OmniRig will tune in simplex mode. Continue?", "Tune with OmniRig",
                                  wxYES_NO | wxNO_DEFAULT | messageIcon(wxICON_QUESTION), this) == wxYES)
                     request(hz);
@@ -1185,6 +1256,26 @@ private:
                     status();
                 }
             }
+            if (connectingTci_) {
+                connectingTci_->service();
+                if (connectingTci_->ready()) finishTciStart();
+            }
+            if (auto* tci = receiver_.tci()) {
+                tci->service();
+                if (tciRevision_ != tci->tuningRevision()) {
+                    tciRevision_ = tci->tuningRevision();
+                    sdrCenter_ = tci->centerFrequency();
+                    receiver_.reset();
+                    display_.clear();
+                    applyDecodeRange();
+                    updateChannels({});
+                    chart_->refreshOverlay();
+                }
+                if (tciDial_ != tci->dialFrequency()) {
+                    tciDial_ = tci->dialFrequency();
+                    status();
+                }
+            }
             if (receiver_.poll()) {
                 const auto& frames = receiver_.spectrumFrames();
                 for (const auto& frame : frames) display_.append(filteredSpectrum(frame));
@@ -1202,10 +1293,11 @@ private:
                 }
             }
         } catch (const std::exception& error) {
-            receiver_.stop();
+            stop();
             updateChannels({});
             status();
-            wxMessageBox(wxString::FromUTF8(error.what()), "Audio input", wxOK | messageIcon(wxICON_WARNING), this);
+            wxMessageBox(wxString::FromUTF8(error.what()), isTciMode(settings_.mode) ? "TCI receiver" : "Audio input",
+                         wxOK | messageIcon(wxICON_WARNING), this);
         }
         if (pending_.valid() && pending_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             const auto previousOrigin = rfOrigin();
@@ -1242,6 +1334,7 @@ private:
     }
 
     Receiver receiver_;
+    std::unique_ptr<TciCapture> connectingTci_;
     SignalDisplay display_;
     AppSettings settings_;
     SkimmerNetwork network_;
@@ -1276,7 +1369,8 @@ private:
     std::vector<CallsignSpan> transcriptSpans_;
     std::future<std::int64_t> pending_;
     std::int64_t dial_ = 0;
-    std::int64_t sdrCenter_ = 0;
+    std::int64_t sdrCenter_ = 0, tciDial_ = 0;
+    std::uint64_t tciRevision_ = 0;
     unsigned pendingRadioGeneration_ = 0, radioGeneration_ = 0;
     bool settingsOpen_ = false, automaticRead_ = false, quietRadioRequest_ = false, dialReadFailed_ = false;
     std::chrono::steady_clock::time_point nextChannelRead_, nextScopePaint_, nextDialRead_;

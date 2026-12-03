@@ -67,11 +67,11 @@ bool Receiver::configureDecoder(DecodeRange range, int capacity) {
         // tracking and noise measurement. Include those guard bins outside the
         // requested passband so signals at its edges can be detected.
         const float guard = 12.0f * sampleRate_ / config.fft_size;
-        const float lowest = mode_ == ReceiverMode::Audio ? 0.0f : -sampleRate_ / 2.0f;
+        const float lowest = isAudioMode(mode_) ? 0.0f : -sampleRate_ / 2.0f;
         config.min_frequency = std::max(lowest, range->first - guard);
         config.max_frequency = std::min(sampleRate_ / 2.0f, range->second + guard);
         config.max_channels = capacity;
-        replacement = mode_ == ReceiverMode::Audio ? md_new(&config) : md_new_iq(&config);
+        replacement = isAudioMode(mode_) ? md_new(&config) : md_new_iq(&config);
         if (!replacement) throw std::runtime_error("Could not initialize libmorsedec for the selected decoder range.");
     }
     if (decoder_) md_delete(decoder_);
@@ -94,7 +94,7 @@ void Receiver::start(int device, ReceiverMode mode, DecodeRange range, int capac
     const int target = defaultFftSize * sampleRate / defaultAudioSampleRate;
     fftSize_ = 1;
     while (target > fftSize_ * 3 / 2) fftSize_ *= 2;
-    const bool iq = mode != ReceiverMode::Audio;
+    const bool iq = !isAudioMode(mode);
     try {
         configureDecoder(range, capacity);
         transform_ = iq
@@ -156,7 +156,7 @@ void Receiver::stop() {
 
 bool Receiver::poll() {
     if (!running()) return false;
-    const bool iq = mode_ != ReceiverMode::Audio;
+    const bool iq = !isAudioMode(mode_);
     const std::size_t channels = iq ? 2 : 1;
     frames_.clear();
     long blocks = 32;

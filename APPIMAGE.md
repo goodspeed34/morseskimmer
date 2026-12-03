@@ -9,7 +9,7 @@ tools/build-appimage-docker.sh
 
 The script writes `dist/MorseSkimmer-<version>-x86_64.AppImage`.
 
-It builds two images. The first, `morseskimmer-builder:22.04`, is the reusable
+It builds two images. The first, `morseskimmer-builder:22.04-v2`, is the reusable
 environment: the toolchain, the compiled wxWidgets, and the packaging tools. It
 holds nothing that depends on the source, so it is built once and kept, and every
 later run reuses it. Only the first run compiles wxWidgets, and that run takes
@@ -80,9 +80,9 @@ server.
 These Docker commands perform the same build and copy steps.
 
 ```sh
-docker build -f packaging/builder.Dockerfile -t morseskimmer-builder:22.04 .
+docker build -f packaging/builder.Dockerfile -t morseskimmer-builder:22.04-v2 .
 docker build -f packaging/appimage.Dockerfile \
-  --build-arg BUILDER_IMAGE=morseskimmer-builder:22.04 \
+  --build-arg BUILDER_IMAGE=morseskimmer-builder:22.04-v2 \
   -t morseskimmer-appimage .
 mkdir -p dist
 docker run --rm --user "$(id -u):$(id -g)" \
