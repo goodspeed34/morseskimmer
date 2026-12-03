@@ -4,6 +4,7 @@
 #include "network.h"
 #include "radio.h"
 #include "settings_ui.h"
+#include "licenses.h"
 #include "version.h"
 #include "wx_canvas_colors.h"
 
@@ -12,6 +13,7 @@
 #include <wx/fileconf.h>
 #include <wx/filename.h>
 #include <wx/listctrl.h>
+#include <wx/notebook.h>
 #include <wx/rawbmp.h>
 #include <wx/spinctrl.h>
 #include <wx/stdpaths.h>
@@ -77,9 +79,31 @@ void importLegacyFile(const wxString& source, const wxString& destination) {
 
 enum Action {
     Capture = wxID_HIGHEST + 1, Scope, Calls, Blind, Waterfall, Setup, ReadDial, Tune,
-    Clear, Collapse, Bandmap, AlwaysOnTop, DataFolder,
+    Clear, Collapse, Bandmap, AlwaysOnTop, DataFolder, EmailAuthor, Website, SourceCode, Licenses,
     FilterLabels, LabelMenu, DeleteLabels, VerifiedLabels, AllLabels, RawLabels, Show599
 };
+
+void showLicenses(wxWindow* parent) {
+    wxDialog dialog(parent, wxID_ANY, "Licenses");
+    auto* layout = new wxBoxSizer(wxVERTICAL);
+    auto* notebook = new wxNotebook(&dialog, wxID_ANY);
+    const auto addPage = [notebook](const wxString& title, const char* text) {
+        auto* contents = new wxTextCtrl(notebook, wxID_ANY, wxString::FromUTF8(text),
+                                        wxDefaultPosition, wxDefaultSize,
+                                        wxTE_MULTILINE | wxTE_READONLY);
+        contents->SetFont(wxFontInfo(10).Family(wxFONTFAMILY_TELETYPE));
+        notebook->AddPage(contents, title);
+    };
+    addPage("Morse Skimmer", kMorseSkimmerLicense);
+    addPage("Third-party components", kThirdPartyLicenses);
+    layout->Add(notebook, 1, wxEXPAND | wxALL, dialog.FromDIP(8));
+    layout->Add(dialog.CreateButtonSizer(wxOK), 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM,
+                dialog.FromDIP(8));
+    dialog.SetSizer(layout);
+    dialog.SetClientSize(dialog.FromDIP(wxSize(760, 560)));
+    dialog.CentreOnParent();
+    dialog.ShowModal();
+}
 
 struct Tool {
     int action;
@@ -381,6 +405,12 @@ private:
         commands->Append(Clear, "R&eset Decode Session");
         auto* help = new wxMenu;
         help->Append(DataFolder, "&Data Folder");
+        help->AppendSeparator();
+        help->Append(EmailAuthor, "Email the &Author");
+        help->Append(Website, "&Website");
+        help->Append(SourceCode, "Source &Code");
+        help->Append(Licenses, "&Licenses");
+        help->AppendSeparator();
         help->Append(wxID_ABOUT, "&About Morse Skimmer");
         auto* bar = new wxMenuBar;
         bar->Append(file, "&File");
@@ -1103,6 +1133,19 @@ private:
                 break;
             }
             case DataFolder: wxLaunchDefaultApplication(dataDir_); break;
+            case EmailAuthor:
+                if (!wxLaunchDefaultApplication("mailto:BI1XJT@rad1o.cn"))
+                    throw std::runtime_error("Could not open the default email application.");
+                break;
+            case Website:
+                if (!wxLaunchDefaultBrowser("https://morse.rad1o.cn"))
+                    throw std::runtime_error("Could not open the Morse Skimmer website.");
+                break;
+            case SourceCode:
+                if (!wxLaunchDefaultBrowser("https://github.com/goodspeed34/morseskimmer"))
+                    throw std::runtime_error("Could not open the Morse Skimmer source code page.");
+                break;
+            case Licenses: showLicenses(this); break;
             case wxID_ABOUT:
                 wxMessageBox(wxString::FromUTF8(
                                  "Morse Skimmer " MS_VERSION "\n"
