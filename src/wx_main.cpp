@@ -1009,8 +1009,11 @@ private:
             }
             case DataFolder: wxLaunchDefaultApplication(dataDir_); break;
             case wxID_ABOUT:
-                wxMessageBox("Morse Skimmer " MS_VERSION "\nCopyright © 2026 Gong BI1XJT <BI1XJT@rad1o.cn>\n"
-                             "GPL-3.0-or-later · CW decoding by libmorsedec", "About Morse Skimmer", wxOK, this);
+                wxMessageBox(wxString::FromUTF8(
+                                 "Morse Skimmer " MS_VERSION "\n"
+                                 "Copyright © 2026 Gong BI1XJT <BI1XJT@rad1o.cn>\n"
+                                 "GPL-3.0-or-later · CW decoding by libmorsedec"),
+                             "About Morse Skimmer", wxOK, this);
                 break;
             default: return;
             }
