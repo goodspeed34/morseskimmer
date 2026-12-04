@@ -2,6 +2,17 @@
 #pragma once
 
 #include <wx/defs.h>
+#include <wx/intl.h>
+#include <wx/strconv.h>
+
+#include <exception>
+
+inline wxString exceptionMessage(const std::exception& error) {
+    auto message = wxString::FromUTF8(error.what());
+    if (message.empty()) message = wxString(error.what(), wxConvLocal);
+    message.Trim().Trim(false);
+    return message.empty() ? _("The operation failed. No error details were available.") : wxGetTranslation(message);
+}
 
 // The message dialog icon to use in place of the one requested.
 //

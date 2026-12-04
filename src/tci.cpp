@@ -82,15 +82,15 @@ public:
         auto host = endpoint.host;
         if (host.size() > 2 && host.front() == '[' && host.back() == ']') host = host.substr(1, host.size() - 2);
         const auto port = std::to_string(endpoint.port);
-        const auto authority = (host.find(':') == std::string::npos ? host : "[" + host + "]") + ":" + port;
+        address = (host.find(':') == std::string::npos ? host : "[" + host + "]") + ":" + port;
         deadline = std::chrono::steady_clock::now() + 4s;
         socket.read_message_max(headerSize + payloadSize);
         socket.set_option(ws::stream_base::timeout{4s, 30s, true});
-        resolver.async_resolve(host, port, [this, authority](auto error, auto endpoints) {
+        resolver.async_resolve(host, port, [this](auto error, auto endpoints) {
             if (!check(error, "resolve host")) return;
-            beast::get_lowest_layer(socket).async_connect(endpoints, [this, authority](auto ec, auto) {
+            beast::get_lowest_layer(socket).async_connect(endpoints, [this](auto ec, auto) {
                 if (!check(ec, "connect")) return;
-                socket.async_handshake(authority, "/", [this](auto result) {
+                socket.async_handshake(address, "/", [this](auto result) {
                     if (check(result, "open WebSocket")) receive();
                 });
             });
@@ -117,8 +117,10 @@ public:
         for (int i = 0; i < 128 && io.poll_one(); ++i) {}
         if (!failure.empty()) throw std::runtime_error(failure);
         if (!ready() && std::chrono::steady_clock::now() >= deadline) {
-            if (stream.empty()) throw std::runtime_error("The TCI spot server did not send a ready message.");
-            throw std::runtime_error("TCI timed out waiting for receiver data. Check that the radio and selected receiver are active in ExpertSDR.");
+            if (stream.empty())
+                throw std::runtime_error("The TCI spot server at " + address + " did not send a ready message.");
+            throw std::runtime_error("TCI timed out waiting for receiver data from " + address +
+                                     ". Check that the radio and selected receiver are active in ExpertSDR.");
         }
     }
 
@@ -161,7 +163,16 @@ private:
 
     bool check(beast::error_code error, const char* operation) {
         if (!error) return true;
-        if (!closing && failure.empty()) failure = std::string("TCI could not ") + operation + ": " + error.message();
+        if (!closing && failure.empty()) {
+            failure = std::string("TCI could not ") + operation + " at " + address +
+                      " (error " + std::to_string(error.value()) + ").";
+            if (error == net::error::host_not_found || error == net::error::host_not_found_try_again)
+                failure += "\nThe host name could not be resolved. Check the TCI host name or IP address.";
+            else if (error == net::error::connection_refused)
+                failure += "\nThe connection was refused. Check that the TCI server is enabled and the port is correct.";
+            else if (error == net::error::timed_out || error == beast::error::timeout)
+                failure += "\nThe connection timed out. Check that the TCI server is running and reachable.";
+        }
         return false;
     }
 
@@ -310,7 +321,7 @@ private:
     net::io_context io;
     tcp::resolver resolver{io};
     ws::stream<beast::tcp_stream> socket{io};
-    std::string failure;
+    std::string address, failure;
     std::chrono::steady_clock::time_point deadline;
     int requestedRate = 0;
     unsigned audioChannels = 2;

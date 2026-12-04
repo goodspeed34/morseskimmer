@@ -200,8 +200,8 @@ private:
 };
 
 template <typename Poll>
-void waitFor(Poll poll, const char* message) {
-    const auto deadline = std::chrono::steady_clock::now() + 2s;
+void waitFor(Poll poll, const char* message, std::chrono::seconds timeout = 2s) {
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
     while (std::chrono::steady_clock::now() < deadline) {
         if (poll()) return;
         std::this_thread::sleep_for(2ms);
@@ -329,6 +329,35 @@ void testSpotEndpoint(SpotTest spotMode) {
     }
     server.get();
 }
+
+template <typename Client>
+void verifyConnectionError(Client& client, const std::string& address, const std::string& reason) {
+    try {
+        waitFor([&] {
+            client.service();
+            return client.ready();
+        }, "No connection diagnostic was reported.", 5s);
+    } catch (const std::runtime_error& error) {
+        const std::string message = error.what();
+        if (message.find(address) == std::string::npos || message.find(reason) == std::string::npos)
+            throw std::runtime_error("Unexpected TCI diagnostic: " + message);
+        return;
+    }
+    throw std::runtime_error("The invalid TCI endpoint unexpectedly connected.");
+}
+
+void testConnectionDiagnostics() {
+    net::io_context io;
+    tcp::socket bound(io, tcp::v4());
+    bound.bind({net::ip::address_v4::loopback(), 0});
+    TciSettings settings;
+    settings.port = bound.local_endpoint().port();
+    TciCapture capture(settings, false);
+    verifyConnectionError(capture, "127.0.0.1:" + std::to_string(settings.port), "connection was refused");
+
+    TciSpotClient unknownHost({"[::gg]", 40001});
+    verifyConnectionError(unknownHost, "[::gg]:40001", "host name could not be resolved");
+}
 }
 
 int main(int argc, char** argv) {
@@ -344,6 +373,7 @@ int main(int argc, char** argv) {
         testCapture(true);
         testSpotEndpoint(SpotTest::ConnectOnly);
         testSpotEndpoint(SpotTest::Send);
+        testConnectionDiagnostics();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

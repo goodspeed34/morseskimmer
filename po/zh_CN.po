@@ -838,6 +838,9 @@ msgstr "TCI 报点服务器未发送就绪消息。"
 msgid "TCI spots: %s"
 msgstr "TCI 报点：%s"
 
+msgid "The operation failed. No error details were available."
+msgstr "操作失败，未能取得错误详情。"
+
 msgid "Enable SKIMMER commands"
 msgstr "启用 SKIMMER 命令"
 

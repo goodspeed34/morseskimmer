@@ -737,7 +737,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
             }
             wxMessageBox(_("The TCI server is ready."), _("Test connection"), wxOK | messageIcon(wxICON_INFORMATION), &dialog);
         } catch (const std::exception& error) {
-            wxMessageBox(wxGetTranslation(wxString::FromUTF8(error.what())), _("Test connection"),
+            wxMessageBox(exceptionMessage(error), _("Test connection"),
                          wxOK | messageIcon(wxICON_WARNING), &dialog);
         }
     });

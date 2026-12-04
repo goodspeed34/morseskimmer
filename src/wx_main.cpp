@@ -832,7 +832,8 @@ private:
         } catch (const std::exception& error) {
             spotTci_.reset();
             nextTciSpotConnect_ = now + std::chrono::seconds(5);
-            const auto reason = wxGetTranslation(wxString::FromUTF8(error.what()));
+            auto reason = exceptionMessage(error);
+            reason.Replace("\n", " ");
             const auto notice = wxString::Format(_("TCI spots: %s"), reason);
             if (notice != tciSpotError_) {
                 tciSpotError_ = notice;
@@ -2179,7 +2180,7 @@ private:
             default: return;
             }
         } catch (const std::exception& error) {
-            wxMessageBox(wxGetTranslation(wxString::FromUTF8(error.what())), _("Morse Skimmer"), wxOK | messageIcon(wxICON_WARNING), this);
+            wxMessageBox(exceptionMessage(error), _("Morse Skimmer"), wxOK | messageIcon(wxICON_WARNING), this);
         }
         status();
         updateView(chart_->GetClientSize().x, chart_->GetClientSize().y);
@@ -2251,7 +2252,7 @@ private:
             stop();
             updateChannels({});
             status();
-            wxMessageBox(wxGetTranslation(wxString::FromUTF8(error.what())), isTciMode(settings_.mode) ? _("TCI receiver") : _("Audio input"),
+            wxMessageBox(exceptionMessage(error), isTciMode(settings_.mode) ? _("TCI receiver") : _("Audio input"),
                          wxOK | messageIcon(wxICON_WARNING), this);
         }
         if (pending_.valid() && pending_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
@@ -2272,7 +2273,7 @@ private:
                         catch (const std::exception&) { receiver_.stop(); updateChannels({}); }
                     }
                     if (!quietRadioRequest_)
-                        wxMessageBox(wxGetTranslation(wxString::FromUTF8(error.what())), _("CAT control"), wxOK | messageIcon(wxICON_WARNING), this);
+                        wxMessageBox(exceptionMessage(error), _("CAT control"), wxOK | messageIcon(wxICON_WARNING), this);
                     if (!automaticRead_) message_ = _("Radio request failed");
                 }
             }
