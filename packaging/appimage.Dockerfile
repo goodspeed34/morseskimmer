@@ -9,7 +9,7 @@
 # tools/build-appimage-docker.sh builds the builder image when it is missing and
 # then builds this one, and copies the AppImage out. See APPIMAGE.md.
 
-ARG BUILDER_IMAGE=morseskimmer-builder:22.04-v2
+ARG BUILDER_IMAGE=morseskimmer-builder:22.04-v3
 
 FROM ${BUILDER_IMAGE} AS build
 
@@ -21,9 +21,9 @@ ARG https_proxy
 WORKDIR /src
 COPY . /src/
 
-# The application and libmorsedec keep meson's release -O3: they carry the
-# decoding DSP, so the size optimization stays confined to wx.
-RUN meson setup build --buildtype=release -Dappimage=true \
+# The receiver and decoder keep release -O3 for DSP. The UI uses -Os.
+RUN LDFLAGS="-Wl,--gc-sections,--as-needed" meson setup build --buildtype=release \
+      -Db_lto=true -Dappimage=true \
  && meson compile -C build MorseSkimmer \
  && meson test -C build --print-errorlogs
 
@@ -34,37 +34,68 @@ RUN python3 tools/render_icons.py --png /tmp/morseskimmer.png --size 256
 # runtime unpack itself first. The GTK plugin then fills the AppDir with the GTK
 # stack, its gdk-pixbuf loaders, and compiled GSettings schemas, and linuxdeploy
 # adds the project's own libraries, leaving the excludelist to the host.
-#
-# libjack is the one exception. The bundled PortAudio links it directly, so its
-# absence stops the application from loading at all, and a desktop without JACK
-# has no reason to provide it. The excludelist assumes the host's own PortAudio,
-# which host packaging would have given the dependency.
-RUN set -eux; \
-    jack="$(ldconfig -p | awk '/libjack\.so\.0 .*=>/ { print $NF; exit }')"; \
-    test -n "$jack"; \
-    export APPIMAGE_EXTRACT_AND_RUN=1; \
-    linuxdeploy --appdir AppDir --plugin gtk \
+# The distro's Broadway input module expects a backend absent from our GTK.
+RUN rm -f /usr/lib/x86_64-linux-gnu/gtk-3.0/3.0.0/immodules/im-broadway.so \
+ && APPIMAGE_EXTRACT_AND_RUN=1 linuxdeploy --appdir AppDir --plugin gtk \
       --executable build/MorseSkimmer \
       --desktop-file packaging/morseskimmer.desktop \
-      --icon-file /tmp/morseskimmer.png \
-      --library "$jack"
+      --icon-file /tmp/morseskimmer.png
 
-# The GTK plugin copies the GObject-introspection typelibs wholesale, and they
-# are of no use here: they exist for the language bindings, and a C++ program
-# loads none of them. Drop them before the AppDir is packaged.
-RUN rm -rf AppDir/usr/lib/girepository-1.0
+# Four things the GTK plugin copies wholesale serve nothing here, and
+# linuxdeploy then pulls in their dependencies:
+#
+#   * the GObject-introspection typelibs, which exist for the language bindings
+#     and which a C++ program loads none of;
+#   * the GTK print backends, loaded only once a print dialog opens;
+#   * the input-method modules, for input methods this application has no use
+#     for;
+#   * the gdk-pixbuf loaders, which decode formats nothing here reads. PNG
+#     needs no loader at all -- gdk-pixbuf has it built in, which is why the
+#     source image ships no png loader to begin with -- and the window and
+#     toolbar artwork is PNG.
+#
+# Between them they carry CUPS, colord, lcms2, avahi and udev.
+#
+# AppRun points GTK_PATH, GTK_IM_MODULE_FILE and GDK_PIXBUF_MODULE_FILE into
+# these directories, so the caches are emptied rather than deleted: a missing
+# cache is a warning at every start, an empty one is silence.
+#
+RUN set -eux; \
+    rm -rf AppDir/usr/lib/girepository-1.0; \
+    rm -f AppDir/usr/lib/gtk-3.0/3.0.0/printbackends/*.so \
+          AppDir/usr/lib/gtk-3.0/3.0.0/immodules/*.so \
+          AppDir/usr/lib/gdk-pixbuf-2.0/2.10.0/loaders/*.so \
+          AppDir/usr/lib/im-*.so \
+          AppDir/usr/lib/libprintbackend-*.so \
+          AppDir/usr/lib/libpixbufloader-*.so; \
+    : > AppDir/usr/lib/gtk-3.0/3.0.0/immodules.cache; \
+    : > AppDir/usr/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache; \
+    rm -f AppDir/usr/share/glib-2.0/schemas/*.xml AppDir/usr/share/glib-2.0/schemas/*.override; \
+    mkdir -p AppDir/usr/share/doc; \
+    cp -r /usr/local/share/morseskimmer/licenses AppDir/usr/share/doc/morseskimmer; \
+    cp LICENSE AppDir/usr/share/doc/morseskimmer/COPYING; \
+    tar -xOf /var/cache/wx/wxWidgets-*.tar.bz2 --wildcards '*/docs/licence.txt' > AppDir/usr/share/doc/morseskimmer/wxWidgets.txt; \
+    install -m755 /usr/local/share/morseskimmer/libgdk_pixbuf-2.0.so.0 AppDir/usr/lib/libgdk_pixbuf-2.0.so.0; \
+    patchelf --set-rpath '$ORIGIN' AppDir/usr/lib/libgdk_pixbuf-2.0.so.0; \
+    python3 packaging/prune-appdir.py; \
+    test -z "$(find AppDir -iname '*jack*.so*')"; \
+    ldd -r AppDir/usr/bin/MorseSkimmer > /tmp/link-check; \
+    ! grep -E 'not found|undefined symbol' /tmp/link-check
 
-# Packaging runs as its own linuxdeploy pass, without --plugin, so the typelibs
-# are not deployed again.
+# Pack the payload for the XZ-enabled Type 2 runtime.
 RUN set -eux; \
     version="$(meson introspect build --projectinfo | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"; \
-    export APPIMAGE_EXTRACT_AND_RUN=1; \
-    export LINUXDEPLOY_OUTPUT_VERSION="$version"; \
-    export OUTPUT="MorseSkimmer-${version}-x86_64.AppImage"; \
     mkdir -p /artifacts; \
-    linuxdeploy --appdir AppDir --output appimage; \
-    mv "$OUTPUT" /artifacts/; \
-    rm -rf AppDir
+    output="/artifacts/MorseSkimmer-${version}-x86_64.AppImage"; \
+    ln -sf morseskimmer.png AppDir/.DirIcon; \
+    mksquashfs AppDir /tmp/payload.squashfs -noappend -all-root -no-exports \
+      -no-xattrs -mkfs-time 0 -comp xz -b 1M -Xbcj x86 -no-progress; \
+    cp /usr/local/bin/appimage-runtime "$output"; \
+    cat /tmp/payload.squashfs >> "$output"; \
+    chmod 755 "$output"; \
+    cd /tmp; "$output" --appimage-extract usr/bin/MorseSkimmer; \
+    cmp /src/AppDir/usr/bin/MorseSkimmer squashfs-root/usr/bin/MorseSkimmer; \
+    rm -rf squashfs-root payload.squashfs /src/AppDir
 
 # docker run --user <uid>:<gid> --volume <dist>:/out writes the AppImage out
 # owned by the caller.

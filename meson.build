@@ -83,6 +83,7 @@ endif
 receiver_lib = static_library('receiver', receiver_sources, cpp_args: args, dependencies: deps)
 executable('MorseSkimmer', sources, link_with: receiver_lib, include_directories: include_directories('.'),
            cpp_args: args, link_args: link_args, dependencies: deps,
+           override_options: get_option('appimage') ? ['optimization=s'] : [],
            win_subsystem: subsystem, install: true)
 
 bandmap_test = executable('test-bandmap', 'tests/bandmap.cpp', 'src/cairo_display.cpp', 'src/bandmap_labels.cpp',

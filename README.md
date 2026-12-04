@@ -23,8 +23,10 @@ tools/build-appimage-docker.sh
 ```
 
 The script builds and tests Morse Skimmer in an Ubuntu 22.04 container and
-writes the AppImage to `dist/`. See [the AppImage build guide](APPIMAGE.md) for
-proxy settings, Dockerfile stages, and verification steps.
+writes the XZ-compressed AppImage to `dist/`. The optimized x86-64 build is
+10.52 MiB. It supports ALSA recording and PulseAudio or PipeWire playback
+capture. See [the AppImage build guide](APPIMAGE.md) for build options and
+verification steps.
 
 ## Build
 

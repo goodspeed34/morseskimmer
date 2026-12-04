@@ -9,13 +9,12 @@ tools/build-appimage-docker.sh
 
 The script writes `dist/MorseSkimmer-<version>-x86_64.AppImage`.
 
-It builds two images. The first, `morseskimmer-builder:22.04-v2`, is the reusable
-environment: the toolchain, the compiled wxWidgets, and the packaging tools. It
+It builds two images. The first, `morseskimmer-builder:22.04-v3`, is the reusable
+environment: the toolchain, the rebuilt libraries, and the packaging tools. It
 holds nothing that depends on the source, so it is built once and kept, and every
-later run reuses it. Only the first run compiles wxWidgets, and that run takes
-several minutes. The second image is the application, built on top of the first,
-and it is the disposable one. A rebuild after a source edit is therefore just the
-compile, `meson test`, and the linuxdeploy pass.
+later run reuses it. The initial library build takes several minutes. The
+second image builds the application, runs `meson test`, and packages the
+AppImage.
 
 ```sh
 ./dist/MorseSkimmer-*.AppImage
@@ -46,23 +45,38 @@ playback capture, the host needs PulseAudio or PipeWire with `pipewire-pulse`.
 ## What the Dockerfiles do
 
 [packaging/builder.Dockerfile](packaging/builder.Dockerfile) produces the
-reusable builder image and has two stages.
+reusable builder image in three stages.
 
-1. **`wx`** uses Ubuntu 22.04 to target glibc 2.35. It verifies the wxWidgets
-   3.2.9 source archive against its pinned SHA-256 and builds the GTK3 variant
-   with OpenGL enabled. Ubuntu 22.04's packaged wxWidgets predates the version
-   Morse Skimmer requires.
-2. **`builder`** adds Meson 1.3.2, the audio and DSP development libraries, and
-   the packaging tools, then fetches linuxdeploy and its GTK plugin. Fetching
-   those here rather than in the application image keeps a source edit from
-   sending the build back to GitHub for them.
+1. **`runtime`** uses Alpine to build a static AppImage Type 2 launcher with
+   XZ support.
+2. **`wx`** uses Ubuntu 22.04 to target glibc 2.35. It verifies the wxWidgets
+   3.2.9 source archive against its pinned SHA-256 and builds a static GTK3 variant
+   with OpenGL enabled and size optimization. Ubuntu 22.04's packaged wxWidgets
+   predates the version Morse Skimmer requires.
+3. **`builder`** adds Meson 1.3.2 and fetches linuxdeploy and its GTK plugin.
+   It builds reduced GTK, GdkPixbuf, PortAudio, PulseAudio, FFTW, and libcurl
+   libraries from the Ubuntu source packages.
 
 [packaging/appimage.Dockerfile](packaging/appimage.Dockerfile) starts `FROM`
 that image and adds only the steps that need the source: it builds the release
 and runs `meson test`, generates a PNG from the same icon artwork as the Windows
 build, and packages the binary with the
 [desktop entry](packaging/morseskimmer.desktop), linuxdeploy, and its GTK
-plugin. The completed AppImage is stored in `/artifacts` inside the image.
+plugin. It drops unused GTK modules and their dependency chains before packing
+with XZ. The completed AppImage is stored in `/artifacts` inside the image.
+
+The build links wxWidgets, PortAudio, single-precision FFTW and libcurl
+statically, allowing the linker to discard unused sections. The UI is compiled
+for size. The receiver, decoder and FFTW keep release-speed optimization, with
+scalar, SSE2 and runtime-dispatched AVX FFT solvers. The packaged PortAudio
+build omits JACK. The PulseAudio client bundles its private helpers and drops
+server-only code.
+
+Packaging keeps the built-in PNG loader and drops GTK print backends, external
+input-method modules, GObject introspection data and other image loaders. It
+walks the executable's ELF dependency tree, removes unused libraries, and
+strips the remaining binaries. The static Type 2 launcher mounts the XZ
+SquashFS payload through FUSE and can also extract it.
 
 Meson fetches the libmorsedec revision pinned in
 [the wrap file](subprojects/libmorsedec.wrap) when the source is absent from
@@ -71,18 +85,20 @@ GitHub for that.
 
 The version and checksum build arguments are at the top of
 [packaging/builder.Dockerfile](packaging/builder.Dockerfile). When changing the
-wxWidgets version, update its SHA-256 as well, and rebuild the builder with
-`--rebuild-builder`. The bundle includes GTK, wxWidgets, FFTW, PortAudio,
-libcurl, the PulseAudio client library, and `libjack.so.0` for PortAudio. It
-uses the host's glibc, C++ runtime, graphics stack, ALSA library, and audio
-server.
+wxWidgets version, update its SHA-256 and rebuild with `--rebuild-builder`.
+The bundle embeds wxWidgets, single-precision FFTW, the ALSA build of PortAudio,
+and the HTTP(S) build of libcurl. It includes GTK and the
+PulseAudio client, and uses the host's glibc, C++ runtime, graphics stack,
+ALSA library, CA certificates, and sound server. FLrig uses libcurl for
+HTTP and Super Check Partial uses it for HTTPS. TCI uses Boost.Beast for
+WebSockets.
 
 These Docker commands perform the same build and copy steps.
 
 ```sh
-docker build -f packaging/builder.Dockerfile -t morseskimmer-builder:22.04-v2 .
+docker build -f packaging/builder.Dockerfile -t morseskimmer-builder:22.04-v3 .
 docker build -f packaging/appimage.Dockerfile \
-  --build-arg BUILDER_IMAGE=morseskimmer-builder:22.04-v2 \
+  --build-arg BUILDER_IMAGE=morseskimmer-builder:22.04-v3 \
   -t morseskimmer-appimage .
 mkdir -p dist
 docker run --rm --user "$(id -u):$(id -g)" \
@@ -99,10 +115,19 @@ its bundled libraries. The highest required glibc symbol version should be
 ./dist/MorseSkimmer-*.AppImage --appimage-extract
 objdump -T squashfs-root/usr/bin/MorseSkimmer squashfs-root/usr/lib/*.so* |
   grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1
-ls squashfs-root/usr/lib/libpulse.so.0 squashfs-root/usr/lib/libjack.so.0
+test -f squashfs-root/usr/lib/libpulse.so.0
+test -z "$(find squashfs-root -iname '*jack*.so*')"
+ldd -r squashfs-root/usr/bin/MorseSkimmer
 ```
 
-On a Linux desktop, launch the AppImage, select **Desktop playback
-(loopback)** under **View → Settings → Audio**, and start the receiver.
-Play a CW recording on the selected output and check for a signal in the
+Check that `ldd -r` reports no missing libraries or undefined symbols. To check
+ALSA recording, select a recording device under **View → Settings → Audio**
+and feed it a known signal. For desktop capture, select **Desktop playback
+(loopback)**, play a CW recording on the selected output, and check the
 waterfall.
+
+The x86-64 `0.3.0-dev.2` build measured 11,031,472 bytes (10.52 MiB), down
+49.7% from 21,953,016 bytes (20.94 MiB). The package passed all six Meson
+tests and smoke tests for kernel ALSA loopback, PulseAudio and PipeWire
+playback capture, FLrig HTTP, Super Check Partial HTTPS, and TCI AF and I/Q
+streaming and tuning over WebSockets.

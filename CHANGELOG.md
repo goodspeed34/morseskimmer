@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Reduced the Linux x86-64 AppImage from 20.94 MiB to 10.52 MiB by rebuilding
+  dependencies, removing unused modules, and switching to XZ compression.
+  Removed JACK from the AppImage and verified ALSA recording and PulseAudio
+  and PipeWire loopback capture.
+
 - Added native Radio, Audio, CAT, Misc, Operator, Network, and Calls settings
   tabs with saved settings. Added Telnet DX spots and logger commands, UDP
   spectrum output, callsign database validation, and regional CW filtering.

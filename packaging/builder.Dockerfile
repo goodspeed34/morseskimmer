@@ -20,6 +20,15 @@ ARG LINUXDEPLOY_VERSION=1-alpha-20251107-1
 ARG GTK_PLUGIN_COMMIT=7a3fbc31a9e5075073ff8790f26effbac5f84453
 
 
+FROM alpine:3.21 AS runtime
+
+ARG http_proxy
+ARG https_proxy
+RUN apk add --no-cache bash alpine-sdk util-linux file autoconf automake libtool \
+    xz xz-dev xz-static eudev-dev gettext-dev linux-headers meson clang curl
+COPY packaging/build-appimage-runtime.sh /tmp/build-appimage-runtime.sh
+RUN bash /tmp/build-appimage-runtime.sh
+
 FROM ubuntu:${UBUNTU_VERSION} AS wx
 
 ARG DEBIAN_FRONTEND=noninteractive
@@ -64,30 +73,30 @@ RUN mkdir -p /var/cache/wx \
       "https://github.com/wxWidgets/wxWidgets/releases/download/v${WX_VERSION}/wxWidgets-${WX_VERSION}.tar.bz2" \
  && echo "${WX_SHA256}  /var/cache/wx/wxWidgets-${WX_VERSION}.tar.bz2" | sha256sum --check --status
 
-# Size measures: -Os in place of wx's default -O2, wxDEBUG_LEVEL=0 and the assert
-# machinery dropped by --disable-debug, and a strip pass over the installed
-# libraries, which wx installs unstripped. Debug information is off by default in
-# wx, so no flag is needed for it.
+# Size measures: -Os in place of wx's default -O2, wxDEBUG_LEVEL=0 and asserts
+# disabled, with section boundaries so the final link can discard unused code.
 RUN set -eux; \
     mkdir -p /usr/src/wx; \
     tar -x -C /usr/src/wx --strip-components=1 \
       -f "/var/cache/wx/wxWidgets-${WX_VERSION}.tar.bz2"; \
     cd /usr/src/wx; \
-    CFLAGS="-Os" CXXFLAGS="-Os" LDFLAGS="-Wl,--as-needed -Wl,-O1" \
+    CFLAGS="-Os -ffunction-sections -fdata-sections" CXXFLAGS="-Os -ffunction-sections -fdata-sections" LDFLAGS="-Wl,--as-needed -Wl,-O1" \
       ./configure \
         --prefix=/usr/local \
         --with-gtk=3 \
         --with-opengl \
-        --enable-shared \
-        --disable-debug \
+        --disable-shared \
+        --disable-debug --disable-stc --disable-richtext --disable-ribbon \
+        --disable-propgrid --disable-aui --disable-xrc --disable-webview \
+        --disable-mediactrl --disable-printarch --disable-postscript \
+        --disable-html --disable-htmlhelp --disable-webrequest \
         --with-libpng=sys \
-        --with-libjpeg=sys \
-        --with-libtiff=sys \
+        --without-libjpeg \
+        --without-libtiff \
         --with-expat=sys \
         --with-zlib=sys; \
     make -j"$(nproc)"; \
     make install; \
-    strip --strip-unneeded /usr/local/lib/libwx_*.so.*; \
     ldconfig; \
     rm -rf /usr/src/wx
 
@@ -101,7 +110,7 @@ ARG GTK_PLUGIN_COMMIT
 ARG http_proxy
 ARG https_proxy
 
-# libboost-dev libcairo2-dev libcurl4-openssl-dev libfftw3-dev libpulse-dev portaudio19-dev are the
+# libboost-dev libcairo2-dev libssl-dev libfftw3-dev libpulse-dev portaudio19-dev are the
 # project's own dependencies; libgtk-3-dev arrives with the wx stage.
 #
 # The rest is what linuxdeploy and its GTK plugin shell out to:
@@ -121,7 +130,7 @@ ARG https_proxy
 RUN apt-get update \
  && apt-get install --yes --no-install-recommends \
       dpkg-dev file git ninja-build patchelf pkg-config python3-pip squashfs-tools \
-      libboost-dev libcairo2-dev libcurl4-openssl-dev libfftw3-dev libpulse-dev portaudio19-dev \
+      libboost-dev libcairo2-dev libssl-dev libfftw3-dev libpulse-dev portaudio19-dev \
       libgdk-pixbuf2.0-bin libglib2.0-bin libgtk-3-bin gtk-update-icon-cache \
  && rm -rf /var/lib/apt/lists/*
 
@@ -140,3 +149,24 @@ RUN set -eux; \
       --output /usr/local/bin/linuxdeploy-plugin-gtk \
       "https://raw.githubusercontent.com/linuxdeploy/linuxdeploy-plugin-gtk/${GTK_PLUGIN_COMMIT}/linuxdeploy-plugin-gtk.sh"; \
     chmod +x /usr/local/bin/linuxdeploy /usr/local/bin/linuxdeploy-plugin-gtk
+
+COPY packaging/build-client-libs.sh /tmp/build-client-libs.sh
+RUN sh /tmp/build-client-libs.sh && rm /tmp/build-client-libs.sh
+
+COPY --from=runtime /usr/local/bin/appimage-runtime /usr/local/bin/appimage-runtime
+
+# The application uses PNG artwork. Keep the built-in PNG loader and leave
+# the distro pixbuf binaries available to linuxdeploy's GTK plugin.
+RUN set -eux; \
+    sed -n 's/^deb /deb-src /p' /etc/apt/sources.list > /etc/apt/sources.list.d/pixbuf-src.list; \
+    apt-get update -qq; \
+    cd /tmp; apt-get source gdk-pixbuf; cd gdk-pixbuf-*/; \
+    meson setup build --prefix=/usr --buildtype=minsize -Db_lto=true \
+      -Dintrospection=disabled -Dman=false -Dinstalled_tests=false \
+      -Djpeg=disabled -Dtiff=disabled -Dbuiltin_loaders=png; \
+    meson compile -C build gdk_pixbuf-2.0; \
+    install -Dm755 "$(realpath build/gdk-pixbuf/libgdk_pixbuf-2.0.so.0)" \
+      /usr/local/share/morseskimmer/libgdk_pixbuf-2.0.so.0; \
+    install -Dm644 debian/copyright /usr/local/share/morseskimmer/licenses/gdk-pixbuf/copyright; \
+    cd /; rm -rf /tmp/gdk-pixbuf* /var/lib/apt/lists/*; \
+    rm /etc/apt/sources.list.d/pixbuf-src.list
