@@ -129,6 +129,7 @@ struct FrequencyPin {
         if (!output.text.empty()) output.text += L'\n';
         const auto base = output.text.size();
         output.text.append(text, start, std::wstring::npos);
+        if (!current->latestConfidentCall.empty()) output.latestConfidentCall = current->latestConfidentCall;
         for (auto span : current->callsignSpans) {
             if (span.start >= start) output.callsignSpans.push_back({base + span.start - start, span.length});
         }
@@ -1284,20 +1285,29 @@ private:
         const wxString missing = wxS("—");
         auto frequency = missing;
         auto state = followVfo_ ? _("Waiting for VFO") : _("No signal selected");
+        std::wstring_view latestCall;
         int wpm = 0;
         if (frequencyPin_) {
             frequency = wxString::Format(_("%d Hz"), frequencyPin_->offset);
             state = frequencyPin_->status;
-            if (frequencyPin_->current) wpm = frequencyPin_->current->wpm;
+            latestCall = frequencyPin_->history.latestConfidentCall;
+            if (frequencyPin_->current) {
+                wpm = frequencyPin_->current->wpm;
+                if (!frequencyPin_->current->latestConfidentCall.empty())
+                    latestCall = frequencyPin_->current->latestConfidentCall;
+            }
         } else if (transcript_) {
             frequency = wxString::Format(_("%d Hz"), transcript_->hz);
             wpm = transcript_->wpm;
+            latestCall = transcript_->latestConfidentCall;
             state = transcriptLive_ ? wxGetTranslation(wxString::FromUTF8(channelStateName(transcript_->state)))
                                     : _("Signal ended");
         }
         if (rfHz) frequency = wxString::Format(_("%.3f kHz"), rfHz / 1000.0);
         const auto speed = wpm > 0 ? wxString::Format(_("%d WPM"), wpm) : missing;
-        const auto details = wxString::Format(_("Frequency: %s  |  Speed: %s  |  Status: %s"), frequency, speed, state);
+        const auto call = latestCall.empty() ? missing : wxString(latestCall.data(), latestCall.size());
+        const auto details = wxString::Format(_("Frequency: %s  |  CALL: %s  |  Speed: %s  |  Status: %s"),
+                                              frequency, call, speed, state);
         if (details != transcriptDetails_->GetLabel()) {
             transcriptDetails_->SetLabel(details);
             transcriptDetails_->SetToolTip(details);
@@ -1365,11 +1375,17 @@ private:
             if (!previous.empty()) nextSeen.insert(std::move(previous));
             channel.verifiedCalls.clear();
             channel.callsigns.clear();
+            channel.latestConfidentCall.clear();
             channel.labelColor = 0x19363c;
             const auto hz = origin ? origin + direction * channel.hz : 0;
+            std::uint64_t latestClearOrdinal = 0;
             for (auto entry = channel.decodedCalls.rbegin(); entry != channel.decodedCalls.rend(); ++entry) {
                 const auto call = normalizeCall(std::string(entry->word.begin(), entry->word.end()));
                 if (!acceptsCall(settings_.calls.level, call, entry->clearCopies, masterCalls_)) continue;
+                if (channel.latestConfidentCall.empty() || entry->lastClearOrdinal > latestClearOrdinal) {
+                    latestClearOrdinal = entry->lastClearOrdinal;
+                    channel.latestConfidentCall = entry->word;
+                }
                 if (!channel.verifiedCalls.empty()) {
                     channel.verifiedCalls += L" ";
                     channel.callsigns += L" ";

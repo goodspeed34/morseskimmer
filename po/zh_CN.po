@@ -405,8 +405,8 @@ msgid "%d WPM"
 msgstr "%d 字/分"
 
 #, c-format
-msgid "Frequency: %s  |  Speed: %s  |  Status: %s"
-msgstr "频率：%s  |  速度：%s  |  状态：%s"
+msgid "Frequency: %s  |  CALL: %s  |  Speed: %s  |  Status: %s"
+msgstr "频率：%s  |  呼号：%s  |  速度：%s  |  状态：%s"
 
 msgid "Keep callsigns for (seconds)"
 msgstr "呼号保留时间（秒）"

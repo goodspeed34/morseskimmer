@@ -94,6 +94,7 @@ struct Channel {
     int snr = 0;
     std::uint32_t labelColor = 0x19363c;
     std::vector<CallsignSpan> callsignSpans{};
+    std::wstring latestConfidentCall{};
 };
 
 void decodeChannelText(Channel& channel, const morsedec_character* characters, std::size_t count);
