@@ -651,7 +651,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
     }
 
     Page misc(*book, "Misc");
-    misc.section("Decoding");
+    misc.section("Decoder");
     auto* adaptive = misc.choice("Decoder limit", {"Fixed", "Adaptive (CPU-based)"}, s.misc.adaptive ? 1 : 0);
     auto* limit = misc.number("Maximum decoders", s.misc.maxDecoders, 1, 128);
     auto* cwOnly = misc.check("Decode only within the selected CW band plan", s.misc.cwOnly);

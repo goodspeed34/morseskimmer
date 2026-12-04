@@ -320,9 +320,6 @@ msgstr "激活某一行以选择该信号并显示其实时解码文本。"
 msgid "Frequency (Hz)"
 msgstr "频率 (Hz)"
 
-msgid "Callsigns"
-msgstr "呼号"
-
 # Waterfall and tuning dialogs
 msgid "Waterfall Settings"
 msgstr "瀑布图设置"
@@ -425,9 +422,6 @@ msgstr "关闭许可证查看器。"
 msgid "Radio"
 msgstr "无线电"
 
-msgid "Receiver"
-msgstr "接收机"
-
 msgid "3 kHz radio"
 msgstr "3 kHz 无线电"
 
@@ -472,9 +466,6 @@ msgstr "TCI 主机"
 
 msgid "TCI port"
 msgstr "TCI 端口"
-
-msgid "TCI receiver"
-msgstr "TCI 接收机"
 
 msgid "TCI sample rate"
 msgstr "TCI 采样率"
@@ -605,8 +596,8 @@ msgstr "TCI 控制 VFO A。TCI I/Q 使用 DDS 频率作为中心频率。"
 msgid "Misc"
 msgstr "其他"
 
-msgid "Decoding"
-msgstr "解码"
+msgid "Decoder"
+msgstr "解码器"
 
 msgid "Decoder limit"
 msgstr "解码器数量限制"
