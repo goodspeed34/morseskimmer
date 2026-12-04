@@ -15,6 +15,9 @@
 - [Boost.Beast and Boost.Asio](https://www.boost.org/) provide the TCI WebSocket
   transport under the [Boost Software License 1.0](https://www.boost.org/LICENSE_1_0.txt).
 - [MinGW-w64 winpthreads](https://www.mingw-w64.org/) supplies the Windows
-  threading runtime. Its notice is included in release archives as
+  threading runtime. Its notice is included in Windows packages as
   `WINPTHREADS-COPYING`.
+- The SDR Console bridge uses the Microsoft Visual C++ and MFC runtime DLLs
+  included beside the bridge in Windows packages. SDR Console supplies the
+  SDR Repeater DLL separately.
 - OmniRig, Hamlib rigctld, and FLrig run separately.

@@ -6,9 +6,11 @@ decodes multiple CW signals from 3 kHz receiver audio or SDR I/Q (IF) with
 Its wxWidgets desktop interface includes an OpenGL waterfall on `wxGLCanvas`,
 a separate band scope, a callsign view, and a selected-channel transcript.
 
-## Run the portable release
+## Install or run on Windows
 
-Open `MorseSkimmer.exe` directly. The Windows x64 build links its third-party
+Run the Windows x64 setup executable, or extract the portable ZIP and open
+`MorseSkimmer.exe`. Both packages include the SDR Console bridge and the
+Simplified Chinese translation. The Windows x64 build links its third-party
 libraries into the executable and uses the OpenGL implementation provided by
 the system or display driver. The PE targets Windows 7 SP1 and later. Windows 7
 runtime compatibility remains unverified.
@@ -28,7 +30,7 @@ writes the XZ-compressed AppImage to `dist/`. The optimized x86-64 build is
 capture. See [the AppImage build guide](APPIMAGE.md) for build options and
 verification steps.
 
-## Build
+## Build and package for Windows
 
 Use the MSYS2 **MINGW64** shell on Windows. The static wxWidgets libraries,
 Cairo dependencies, libmorsedec, FFTW, and PortAudio link into one executable.
@@ -37,15 +39,45 @@ Cairo dependencies, libmorsedec, FFTW, and PortAudio link into one executable.
 pacman -S --needed git mingw-w64-x86_64-gcc mingw-w64-x86_64-meson \
   mingw-w64-x86_64-ninja mingw-w64-x86_64-pkgconf mingw-w64-x86_64-fftw \
   mingw-w64-x86_64-portaudio mingw-w64-x86_64-cairo mingw-w64-x86_64-wxwidgets3.2-msw \
-  mingw-w64-x86_64-boost
-meson setup build --buildtype=release -Dprefer_static=true \
+  mingw-w64-x86_64-boost mingw-w64-x86_64-nsis
+meson setup build-windows --buildtype=release -Dprefer_static=true \
   -Dwx_prefix="$(cygpath -m "$MINGW_PREFIX")"
-meson compile -C build MorseSkimmer
+meson compile -C build-windows
+meson test -C build-windows --print-errorlogs
+objdump -p build-windows/MorseSkimmer.exe | grep 'DLL Name:'
 ```
 
-To build the optional SDR Console bridge, install the Visual Studio C++ MFC
-component and run `./tools/build-sdr-console-bridge.ps1 -BuildDirectory build`
-from PowerShell. Keep the generated DLL beside `MorseSkimmer.exe`.
+The executable's import table should contain only Windows system DLLs.
+
+Install Visual Studio with **Desktop development with C++** and the x64 C++
+MFC component. From PowerShell in the repository root, run the following
+commands. Adjust the MSYS2 path and set `$redistX64` to the
+`VC\Redist\MSVC\<version>\x64` directory in the Visual Studio installation
+used to build the bridge. It contains the matching `Microsoft.VC*.CRT` and
+`Microsoft.VC*.MFC` directories. See
+[Microsoft's MFC redistribution instructions](https://learn.microsoft.com/en-us/cpp/windows/redistributing-the-mfc-library).
+
+```powershell
+$msys = 'C:\msys64\mingw64'
+$redistX64 = 'C:\path\to\Visual Studio\VC\Redist\MSVC\<version>\x64'
+.\tools\build-sdr-console-bridge.ps1 -BuildDirectory build-windows
+.\tools\package-release.ps1 -BuildDirectory build-windows `
+    -WinpthreadsLicense "$msys\share\licenses\winpthreads\COPYING" `
+    -VcRedistX64 $redistX64 -MakeNsis "$msys\bin\makensis.exe"
+```
+
+The packaging script reads the version from the executable and writes the
+[NSIS](https://nsis.sourceforge.io/Docs/Chapter3.html) setup executable, portable
+ZIP, and SHA-256 checksum files to `dist/`. It accepts stable versions and
+release candidates such as `0.3.0-rc.1`. Setup installs for the current user
+and adds a Start menu shortcut and an uninstall entry in Windows Settings.
+Select **Create a desktop shortcut** on the final setup page to add one.
+Both packages place `MorseSkimmerSdrConsole.dll` and its shared Microsoft
+runtime DLLs beside the statically linked application. SDR Console supplies
+`SDRRepeater.dll` through its own installation. The bridge uses the Windows
+Universal CRT, which is built into Windows 10 and 11.
+
+## Build for Linux or macOS
 
 For Linux and macOS, provide a wxWidgets 3.2 or later SDK with OpenGL and networking enabled
 and `wx-config` on `PATH`. Also install the development packages for Cairo,
@@ -231,7 +263,7 @@ RF frequency is unknown or outside the preset.
 ## Version and license
 
 The project follows [Semantic Versioning](https://semver.org/) with Git tags
-named `vMAJOR.MINOR.PATCH`. The version in `meson.build` also supplies the About
+named `vMAJOR.MINOR.PATCH` for stable releases. The version in `meson.build` also supplies the About
 dialog and Windows executable metadata.
 
 The [icon generator](tools/render_icons.py) uses only the Python standard library.
