@@ -234,6 +234,24 @@ void testCapture(bool iq) {
                 "The spectrum lost the carrier or displayed it at the wrong frequency.");
     };
     verifySpectrum(rate, iq ? wideTone : 700);
+    const auto generation = receiver->decoderGeneration();
+    const int pinHz = iq ? -1000 : 1300;
+    const auto pinned = receiver->pinDecoder(pinHz);
+    require(pinned != 0, "Could not pin a frequency with no carrier.");
+    const auto hasPin = [&] {
+        const auto channels = receiver->channels();
+        return std::any_of(channels.begin(), channels.end(), [&](const Channel& channel) {
+            return channel.id == pinned && std::abs(channel.hz - pinHz) < 20 &&
+                   (channel.state == MORSEDEC_STATE_LOCKED_PAUSE || channel.state == MORSEDEC_STATE_LOCKED_DECODING);
+        });
+    };
+    require(hasPin(), "The empty frequency did not acquire a pinned decoder.");
+    receiver->unpinDecoder();
+    require(!hasPin(), "Unpinning left the decoder locked.");
+    receiver->resetDecoders();
+    require(receiver->decoderGeneration() != generation && receiver->pinDecoder(pinHz) != 0,
+            "Reset did not allow a new decoder to be pinned.");
+    receiver->unpinDecoder();
 
     auto* tci = receiver->tci();
     if (iq) {

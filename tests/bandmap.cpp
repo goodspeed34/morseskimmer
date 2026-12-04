@@ -303,6 +303,11 @@ void verify() {
     check(small.pixel(402, f.yAt(1850)) == 0x9a6400, "Acquisition uses the wrong marker.");
     check(selected.pixel(402, f.yAt(800)) == 0x677783, "Selection masked the decoder's current state.");
     check(selected.pixel(100, f.yAt(800)) == 0xffc167, "Selection is out of alignment.");
+    Canvas pinned;
+    BandmapLabelOptions pinOptions;
+    pinOptions.pinnedHz = 800;
+    display.paintOverlay(pinned.painter.get(), compact, band, {}, 0, true, pinOptions);
+    check(pinned.pixel(100, f.yAt(800)) == 0xffc167, "A pin vanished when there was no active channel.");
     const auto sample = [&](BandmapLayout layout, int ago) {
         const int x = layout.waterfallRight - ago;
         for (auto span : display.historySpans(layout.left, layout.waterfallRight)) {

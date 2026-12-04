@@ -39,6 +39,7 @@ struct BandmapLabelOptions {
     bool showReports = false;
     Receiver::DecodeRange cwSegment{};
     Receiver::DecodeRange cwDecodeSpan{};
+    std::optional<int> pinnedHz{};
 };
 
 struct BandmapLabelPlacement {

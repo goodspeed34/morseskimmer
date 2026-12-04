@@ -39,8 +39,7 @@ Receiver::~Receiver() { stop(); }
 
 void Receiver::setDecoding(bool enabled) {
     if (decoding_ == enabled) return;
-    if (decoder_ && !md_reset(decoder_))
-        throw std::runtime_error("libmorsedec could not change decoding mode.");
+    resetDecoders();
     decoding_ = enabled;
 }
 
@@ -59,6 +58,24 @@ void Receiver::reset() {
 void Receiver::resetDecoders() {
     if (decoder_ && !md_reset(decoder_))
         throw std::runtime_error("libmorsedec could not reset the decode session.");
+    ++decoderGeneration_;
+}
+
+std::uint64_t Receiver::pinDecoder(int hz) {
+    if (!decoder_ || !decoding_ || !range_ || hz < range_->first || hz >= range_->second ||
+        !md_pin_frequency(decoder_, static_cast<float>(hz))) return 0;
+    const auto count = md_get_channel_count(decoder_);
+    for (std::size_t i = 0; i < count; ++i) {
+        morsedec_channel channel;
+        if (md_get_channel(decoder_, i, &channel) &&
+            (channel.state == MORSEDEC_STATE_LOCKED_PAUSE || channel.state == MORSEDEC_STATE_LOCKED_DECODING))
+            return channel.id;
+    }
+    return 0;
+}
+
+void Receiver::unpinDecoder() {
+    if (decoder_) md_unpin_frequency(decoder_);
 }
 
 bool Receiver::configureDecoder(DecodeRange range, int capacity) {
@@ -82,6 +99,7 @@ bool Receiver::configureDecoder(DecodeRange range, int capacity) {
     }
     if (decoder_) md_delete(decoder_);
     decoder_ = replacement;
+    ++decoderGeneration_;
     range_ = range;
     capacity_ = capacity;
     return true;
@@ -182,6 +200,7 @@ void Receiver::stop() {
     if (decoder_) md_delete(decoder_);
     transform_ = nullptr;
     decoder_ = nullptr;
+    ++decoderGeneration_;
     fftInput_ = std::vector<float>{};
     fftOutput_ = std::vector<float>{};
     window_ = std::vector<float>{};

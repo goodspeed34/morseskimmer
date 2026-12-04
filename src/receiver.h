@@ -127,6 +127,9 @@ public:
     void stop();
     void reset();
     void resetDecoders();
+    std::uint64_t pinDecoder(int hz);
+    void unpinDecoder();
+    std::uint64_t decoderGeneration() const { return decoderGeneration_; }
     void setDecoding(bool enabled);
     void setInputGainDb(int db);
     bool poll();
@@ -141,6 +144,7 @@ private:
     PaStream* input_ = nullptr;
     std::unique_ptr<DesktopAudioCapture> playback_;
     morsedec_decoder_t* decoder_ = nullptr;
+    std::uint64_t decoderGeneration_ = 0;
     fftwf_plan transform_ = nullptr;
     ReceiverMode mode_ = ReceiverMode::Audio;
     DecodeRange range_;

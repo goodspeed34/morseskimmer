@@ -48,6 +48,43 @@ constexpr int waterfallTopInset = 2;
 constexpr int waterfallBottomInset = 8;
 constexpr int mainWindowMinWidth = 620;
 constexpr int mainWindowMinHeight = 380;
+constexpr int transcriptPinToleranceHz = 50;
+
+struct FrequencyPin {
+    FrequencyPin(int offset, ReceiverMode mode, std::int64_t rfHz, std::uint64_t generation)
+        : offset(offset), mode(mode), rfHz(rfHz), generation(generation) {}
+
+    int offset;
+    ReceiverMode mode;
+    std::int64_t rfHz;
+    std::uint64_t generation;
+    std::uint64_t decoderId = 0;
+    wxString status;
+    Channel history{};
+    std::optional<Channel> current;
+    std::map<std::uint64_t, std::wstring> seen;
+
+    void appendCurrent(Channel& output) const {
+        if (!current || current->text.empty()) return;
+        const auto previous = seen.find(current->id);
+        const auto& text = current->text;
+        const auto start = previous == seen.end() ? 0u : static_cast<std::size_t>(
+            std::mismatch(text.begin(), text.end(), previous->second.begin(), previous->second.end()).first - text.begin());
+        if (start == text.size()) return;
+        if (!output.text.empty()) output.text += L'\n';
+        const auto base = output.text.size();
+        output.text.append(text, start, std::wstring::npos);
+        for (auto span : current->callsignSpans) {
+            if (span.start >= start) output.callsignSpans.push_back({base + span.start - start, span.length});
+        }
+    }
+
+    void finishSegment() {
+        appendCurrent(history);
+        if (current) seen[current->id] = std::move(current->text);
+        current.reset();
+    }
+};
 
 #ifdef __linux__
 wxString xdgAppDirectory(const wxString& variable, const wxString& fallback) {
@@ -426,7 +463,7 @@ public:
             display_.paintOverlay(cr, plot_, waterfallBand_, channels_, liveId(), receiver_.running(),
                                   labelOptions(), colors);
         });
-        chart_->SetToolTip(_("Click the left scroll indicator to jump to a frequency. Right-drag, drag the ruler, or scroll to pan. Click a signal or callsign label to open its transcript."));
+        chart_->SetToolTip(_("Click the left scroll indicator to jump to a frequency. Right-drag, drag the ruler, or scroll to pan. Click a signal to open its transcript, or Shift-click to pin a frequency."));
         col->Add(chart_, 1, wxEXPAND);
         chart_->Bind(wxEVT_SIZE, [this](wxSizeEvent& e) {
             updateView(e.GetSize().x, e.GetSize().y);
@@ -462,7 +499,19 @@ public:
         auto* transcriptLayout = new wxBoxSizer(wxVERTICAL);
         transcriptHeading_ = new wxStaticText(transcriptPane_, wxID_ANY, "");
         transcriptHeading_->SetToolTip(_("Shows the selected signal's frequency, speed, and decoder state."));
-        transcriptLayout->Add(transcriptHeading_, 0, wxEXPAND | wxBOTTOM, 4);
+        auto* transcriptHeader = new wxBoxSizer(wxHORIZONTAL);
+        transcriptHeader->Add(transcriptHeading_, 1, wxALIGN_CENTER_VERTICAL);
+        pinButton_ = new wxButton(transcriptPane_, wxID_ANY, _("Pin frequency"));
+        pinButton_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+            if (frequencyPin_) clearFrequencyPin();
+            else if (transcript_) pinFrequency(transcript_->hz, transcriptRfHz_, &*transcript_);
+        });
+        transcriptHeader->Add(pinButton_, 0, wxLEFT, 6);
+        transcriptQsyButton_ = new wxButton(transcriptPane_, wxID_ANY, _("QSY"));
+        transcriptQsyButton_->SetToolTip(_("Tune the radio to the transcript frequency."));
+        transcriptQsyButton_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { qsy(transcriptFrequency(), this); });
+        transcriptHeader->Add(transcriptQsyButton_, 0, wxLEFT, 6);
+        transcriptLayout->Add(transcriptHeader, 0, wxEXPAND | wxBOTTOM, 4);
         transcriptText_ = new wxTextCtrl(transcriptPane_, wxID_ANY, {}, wxDefaultPosition, wxSize(-1, 66),
                                         wxTE_MULTILINE | wxTE_READONLY | wxTE_RICH2);
         transcriptText_->SetFont(wxFontInfo(11).Family(wxFONTFAMILY_TELETYPE));
@@ -651,6 +700,7 @@ private:
     }
 
     void status() {
+        updateQsyControls();
         const wxString state = connectingTci_ ? _("Connecting to TCI…") :
                                receiver_.running() ? (blind_ ? _("Blind mode") : _("Receiving")) : _("Receiver stopped");
         SetStatusText(state, 0);
@@ -752,7 +802,7 @@ private:
         return {filteringLabels_ ? labelMode_ : BandmapLabelMode::RawText, showReports_,
                 origin ? cwDecodeRange(filterBand(settings_, receiverCoverage()), origin, rfDirection(), plan)
                        : Receiver::DecodeRange{},
-                settings_.misc.cwOnly ? decoderRange() : Receiver::DecodeRange{}};
+                settings_.misc.cwOnly ? decoderRange() : Receiver::DecodeRange{}, pinnedOffset()};
     }
 
     void showLabelMenu(wxToolBar& toolbar) {
@@ -880,6 +930,14 @@ private:
         const auto x = e.GetX();
         auto& frequency = plot_.frequency;
         if (y < frequency.top || y >= frequency.bottom || x < 0 || x >= plot_.right) return;
+        if (e.ShiftDown() && x >= plot_.left && x < plot_.scaleRight) {
+            const int hz = frequency.hzAt(y);
+            if (hz >= waterfallBand_.low && hz < waterfallBand_.high) {
+                const auto origin = rfOrigin();
+                pinFrequency(hz, origin ? origin + rfDirection() * hz : 0);
+            }
+            return;
+        }
         if (x < plot_.left) {
             const int lastRow = frequency.bottom - 1;
             const int rows = lastRow - frequency.top;
@@ -904,7 +962,7 @@ private:
                                             [y](const auto& row) { return std::abs(row.labelY - y) <= 7; });
             if (label != labels.end()) {
                 const auto id = channels_[label->channelIndex].id;
-                select(id == liveId() ? 0 : id);
+                select(!frequencyPin_ && id == liveId() ? 0 : id);
                 return;
             }
         }
@@ -917,26 +975,163 @@ private:
             chosen = channel.id;
             distance = delta;
         }
-        if (chosen) select(chosen == liveId() ? 0 : chosen);
+        if (chosen) select(!frequencyPin_ && chosen == liveId() ? 0 : chosen);
     }
 
-    std::uint64_t liveId() const { return transcript_ && transcriptLive_ ? transcript_->id : 0; }
+    std::uint64_t liveId() const {
+        if (frequencyPin_) return frequencyPin_->decoderId;
+        return transcript_ && transcriptLive_ ? transcript_->id : 0;
+    }
+
+    std::optional<int> pinnedOffset() const {
+        if (!frequencyPin_) return {};
+        const auto& pin = *frequencyPin_;
+        const auto origin = rfOrigin();
+        if (pin.rfHz && !origin) return {};
+        if (!pin.rfHz && pin.mode != settings_.mode) return {};
+        const auto hz = pin.rfHz ? (pin.rfHz - origin) * rfDirection() : pin.offset;
+        const auto band = receiverCoverage();
+        if (hz < band.low || hz >= band.high) return {};
+        return static_cast<int>(hz);
+    }
+
+    void pinFrequency(int hz, std::int64_t rfHz, const Channel* selected = nullptr) {
+        const bool wasLive = transcriptLive_;
+        const auto snapshot = selected ? std::optional<Channel>(*selected) : std::nullopt;
+        clearFrequencyPin();
+        frequencyPin_.emplace(hz, settings_.mode, rfHz, receiver_.decoderGeneration());
+        auto& pin = *frequencyPin_;
+        if (snapshot) {
+            pin.current = *snapshot;
+            if (wasLive) pin.decoderId = receiver_.pinDecoder(hz);
+            if (pin.decoderId != snapshot->id) pin.finishSegment();
+            if (!wasLive) pin.seen.clear();
+        }
+        syncFrequencyPin();
+        pinButton_->SetLabel(_("Unpin frequency"));
+        transcriptPane_->Show();
+        transcriptPane_->GetParent()->Layout();
+        updateTranscript(true);
+        chart_->refreshOverlay();
+    }
+
+    void clearFrequencyPin() {
+        if (!frequencyPin_) return;
+        receiver_.unpinDecoder();
+        auto& pin = *frequencyPin_;
+        pin.finishSegment();
+        pin.history.hz = pin.offset;
+        transcriptRfHz_ = pin.rfHz;
+        transcript_ = std::move(pin.history);
+        transcriptLive_ = false;
+        frequencyPin_.reset();
+        pinButton_->SetLabel(_("Pin frequency"));
+        updateTranscript(true);
+        chart_->refreshOverlay();
+    }
+
+    void syncFrequencyPin() {
+        auto& pin = *frequencyPin_;
+        const auto generation = receiver_.decoderGeneration();
+        if (pin.generation != generation) {
+            pin.finishSegment();
+            pin.seen.clear();
+            pin.decoderId = 0;
+            pin.generation = generation;
+        }
+        if (!pin.rfHz && pin.mode == settings_.mode) {
+            const auto origin = rfOrigin();
+            if (origin) pin.rfHz = origin + rfDirection() * pin.offset;
+        }
+        pin.status = _("Waiting for signal");
+        const auto anchor = pinnedOffset();
+        const auto range = decoderRange();
+        if (!receiver_.running() || blind_) return;
+        if (!anchor || !range || *anchor < range->first || *anchor >= range->second) {
+            receiver_.unpinDecoder();
+            pin.finishSegment();
+            pin.decoderId = 0;
+            pin.status = _("Outside decoding range");
+            return;
+        }
+        const auto nearby = [&](const Channel& channel) {
+            return std::abs(channel.hz - *anchor) <= transcriptPinToleranceHz;
+        };
+        const auto active = [](const Channel& channel) {
+            return channel.state == MORSEDEC_STATE_DECODING || channel.state == MORSEDEC_STATE_LOCKED_DECODING;
+        };
+        const Channel* current = nullptr;
+        const Channel* candidate = nullptr;
+        bool ambiguous = false;
+        for (const auto& channel : channels_) {
+            if (channel.id == pin.decoderId) current = &channel;
+            if (nearby(channel) && active(channel)) {
+                ambiguous |= candidate != nullptr;
+                candidate = &channel;
+            }
+        }
+        if (current && !nearby(*current)) {
+            receiver_.unpinDecoder();
+            pin.finishSegment();
+            pin.decoderId = 0;
+            current = nullptr;
+        }
+        if (current && (!pin.current || !current->text.empty())) pin.current = *current;
+        if (current && active(*current)) {
+            pin.status = _("Decoding");
+            return;
+        }
+        if (ambiguous) {
+            pin.status = _("Multiple nearby signals");
+            return;
+        }
+        if (candidate) {
+            if (const auto id = receiver_.pinDecoder(candidate->hz)) {
+                if (id != pin.decoderId) pin.finishSegment();
+                pin.decoderId = id;
+                if (id == candidate->id) {
+                    pin.current = *candidate;
+                    pin.status = _("Decoding");
+                }
+            }
+        } else if (!current) {
+            // The cached channel list can lag immediately after creating a native pin.
+            const auto id = receiver_.pinDecoder(*anchor);
+            if (id && id != pin.decoderId) {
+                pin.finishSegment();
+                pin.decoderId = id;
+            }
+        }
+    }
 
     void updateTranscript(bool force = false) {
-        if (!transcript_) return;
-        const auto& channel = *transcript_;
-        const auto state = transcriptLive_ ? wxGetTranslation(wxString::FromUTF8(channelStateName(channel.state))) : wxString(_("Signal ended"));
-        if (transcriptLive_) {
+        if (!transcript_ && !frequencyPin_) return;
+        if (!frequencyPin_ && transcriptLive_) {
             const auto origin = rfOrigin();
-            transcriptRfHz_ = origin ? origin + rfDirection() * channel.hz : 0;
+            transcriptRfHz_ = origin ? origin + rfDirection() * transcript_->hz : 0;
         }
-        auto title = transcriptRfHz_
-            ? wxString::Format(_("Transcript  |  %.3f kHz"), transcriptRfHz_ / 1000.0)
-            : wxString::Format(_("Transcript  |  %d Hz"), channel.hz);
-        if (channel.wpm > 0) title += wxString::Format(_("  |  %d WPM"), channel.wpm);
+        const auto rfHz = frequencyPin_ ? frequencyPin_->rfHz : transcriptRfHz_;
+        transcriptQsyButton_->Enable(canQsy(rfHz));
+        const int hz = frequencyPin_ ? frequencyPin_->offset : transcript_->hz;
+        auto title = frequencyPin_
+            ? (rfHz ? wxString::Format(_("Pinned  |  %.3f kHz"), rfHz / 1000.0)
+                    : wxString::Format(_("Pinned  |  %d Hz"), hz))
+            : (rfHz ? wxString::Format(_("Transcript  |  %.3f kHz"), rfHz / 1000.0)
+                    : wxString::Format(_("Transcript  |  %d Hz"), hz));
+        const int wpm = frequencyPin_ ? (frequencyPin_->current ? frequencyPin_->current->wpm : 0) : transcript_->wpm;
+        if (wpm > 0) title += wxString::Format(_("  |  %d WPM"), wpm);
+        const auto state = frequencyPin_ ? frequencyPin_->status :
+            (transcriptLive_ ? wxGetTranslation(wxString::FromUTF8(channelStateName(transcript_->state)))
+                             : wxString(_("Signal ended")));
         title += "  |  " + state;
         if (title != transcriptHeading_->GetLabel()) transcriptHeading_->SetLabel(title);
         if (!force && wxWindow::FindFocus() == transcriptText_) return;
+        Channel pinnedOutput{};
+        if (frequencyPin_) {
+            pinnedOutput = frequencyPin_->history;
+            frequencyPin_->appendCurrent(pinnedOutput);
+        }
+        const auto& channel = frequencyPin_ ? pinnedOutput : *transcript_;
         const wxString text(channel.text);
         const bool textChanged = transcriptText_->GetValue() != text;
         if (!textChanged && transcriptSpans_ == channel.callsignSpans) return;
@@ -953,6 +1148,8 @@ private:
     }
 
     void select(std::uint64_t id, bool reveal = false) {
+        if (frequencyPin_ && id) return;
+        clearFrequencyPin();
         if (!id) {
             transcript_.reset();
             transcriptLive_ = false;
@@ -970,6 +1167,7 @@ private:
         }
         transcriptPane_->Show(transcript_.has_value());
         transcriptPane_->GetParent()->Layout();
+        updateQsyControls();
         updateTranscript(true);
         if (transcript_ && reveal) {
             const auto y = plot_.frequency.yAt(transcript_->hz);
@@ -1022,7 +1220,12 @@ private:
                 return a.id == b.id && a.hz == b.hz && a.callsigns == b.callsigns && a.labelColor == b.labelColor;
             });
         channels_ = std::move(next);
-        if (const auto selected = liveId()) {
+        if (frequencyPin_) {
+            const auto previousId = frequencyPin_->decoderId;
+            syncFrequencyPin();
+            updateTranscript();
+            if (previousId != frequencyPin_->decoderId) chart_->refreshOverlay();
+        } else if (const auto selected = liveId()) {
             const auto channel = std::find_if(channels_.begin(), channels_.end(),
                                               [selected](const Channel& item) { return item.id == selected; });
             transcriptLive_ = channel != channels_.end();
@@ -1057,6 +1260,7 @@ private:
             if (id == channel.id) callsList_->SetItemState(row, wxLIST_STATE_SELECTED, wxLIST_STATE_SELECTED);
         }
         callsList_->Thaw();
+        updateQsyControls();
     }
 
     void toggleTool(int action) {
@@ -1072,7 +1276,8 @@ private:
             if (scope) {
                 scopeChart_ = new Chart(window, [this](auto* cr, int w, int h, CanvasColors colors) {
                     paintBandScope(cr, w, h, receiverCoverage(), filteredSpectrum(receiver_.spectrum()),
-                                   liveId() ? std::optional<int>(transcript_->hz) : std::nullopt, receiver_.running(),
+                                   frequencyPin_ ? pinnedOffset() : liveId() ? std::optional<int>(transcript_->hz) : std::nullopt,
+                                   receiver_.running(),
                                    colors);
                 });
                 scopeChart_->SetToolTip(_("Band Scope shows the receiver spectrum; the marker identifies the selected signal."));
@@ -1085,6 +1290,19 @@ private:
                 callsList_->Bind(wxEVT_LIST_ITEM_ACTIVATED, [this](wxListEvent& e) {
                     select(callsList_->GetItemData(e.GetIndex()), true);
                 });
+                const auto selectionChanged = [this](wxListEvent& event) {
+                    event.Skip();
+                    updateQsyControls();
+                };
+                callsList_->Bind(wxEVT_LIST_ITEM_SELECTED, selectionChanged);
+                callsList_->Bind(wxEVT_LIST_ITEM_DESELECTED, selectionChanged);
+                callsQsyButton_ = new wxButton(window, wxID_ANY, _("QSY"));
+                callsQsyButton_->SetToolTip(_("Tune the radio to the selected callsign's frequency."));
+                callsQsyButton_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { qsy(selectedCallFrequency(), calls_); });
+                auto* layout = new wxBoxSizer(wxVERTICAL);
+                layout->Add(callsList_, 1, wxEXPAND);
+                layout->Add(callsQsyButton_, 0, wxALIGN_RIGHT | wxALL, 6);
+                window->SetSizer(layout);
             }
             window->Bind(wxEVT_CLOSE_WINDOW, [this, window](wxCloseEvent& e) {
                 if (!e.CanVeto()) { e.Skip(); return; }
@@ -1380,6 +1598,61 @@ private:
         automaticRead_ = automatic;
         quietRadioRequest_ = automatic || remote;
         if (!automatic) message_ = hz ? _("Tuning receiver...") : _("Reading dial...");
+        updateQsyControls();
+    }
+
+    std::int64_t selectedCallFrequency() const {
+        if (!callsList_) return 0;
+        const auto origin = rfOrigin();
+        const auto row = callsList_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+        if (!origin || row < 0) return 0;
+        const auto id = callsList_->GetItemData(row);
+        const auto channel = std::find_if(channels_.begin(), channels_.end(),
+                                          [id](const Channel& item) { return item.id == id; });
+        return channel == channels_.end() ? 0 : origin + rfDirection() * channel->hz;
+    }
+
+    std::int64_t transcriptFrequency() const {
+        if (frequencyPin_) return frequencyPin_->rfHz;
+        if (!transcript_) return 0;
+        if (!transcriptLive_) return transcriptRfHz_;
+        const auto origin = rfOrigin();
+        return origin ? origin + rfDirection() * transcript_->hz : 0;
+    }
+
+    bool canQsy(std::int64_t hz) const {
+        if (hz < 1 || hz > 100000000000LL || settingsOpen_) return false;
+        return isTciMode(settings_.mode) ? receiver_.tci() != nullptr :
+            settings_.radio.backend != RadioBackend::None && (!pending_.valid() || automaticRead_) && !queuedQsy_;
+    }
+
+    void updateQsyControls() {
+        if (callsQsyButton_) callsQsyButton_->Enable(canQsy(selectedCallFrequency()));
+        if (transcriptQsyButton_) transcriptQsyButton_->Enable(canQsy(transcriptFrequency()));
+    }
+
+    void qsy(std::int64_t hz, wxWindow* parent) {
+        if (!canQsy(hz)) return;
+        if (!isTciMode(settings_.mode) && settings_.radio.backend == RadioBackend::OmniRig &&
+            wxMessageBox(_("OmniRig will tune in simplex mode. Continue?"), _("Tune with OmniRig"),
+                         wxYES_NO | wxNO_DEFAULT | messageIcon(wxICON_QUESTION), parent) != wxYES) return;
+        if (!canQsy(hz)) return;
+        if (pending_.valid() && automaticRead_ && !isTciMode(settings_.mode)) {
+            queuedQsy_ = std::pair{radioGeneration_, hz};
+            updateQsyControls();
+            return;
+        }
+        sendQsy(hz, parent);
+    }
+
+    void sendQsy(std::int64_t hz, wxWindow* parent) {
+        try {
+            request(hz);
+            status();
+        } catch (const std::exception& error) {
+            wxMessageBox(wxGetTranslation(wxString::FromUTF8(error.what())), _("CAT control"),
+                         wxOK | messageIcon(wxICON_WARNING), parent);
+        }
     }
 
     std::string networkCommand(const std::string& command) {
@@ -1544,10 +1817,7 @@ private:
                 wxLongLong_t hz;
                 if (!dialog.GetValue().ToLongLong(&hz) || hz < 1 || hz > 100000000000LL)
                     throw std::runtime_error("Enter a positive frequency in hertz, up to 100 GHz.");
-                if (isTciMode(settings_.mode) || settings_.radio.backend != RadioBackend::OmniRig ||
-                    wxMessageBox(_("OmniRig will tune in simplex mode. Continue?"), _("Tune with OmniRig"),
-                                 wxYES_NO | wxNO_DEFAULT | messageIcon(wxICON_QUESTION), this) == wxYES)
-                    request(hz);
+                qsy(hz, this);
                 break;
             }
             case DataFolder: wxLaunchDefaultApplication(dataDir_); break;
@@ -1674,6 +1944,13 @@ private:
             nextDialRead_ = now + (dialReadFailed_ ? std::chrono::seconds(5) : std::chrono::seconds(1));
             status();
         }
+        if (queuedQsy_ && !pending_.valid() && !settingsOpen_) {
+            const auto [generation, hz] = *queuedQsy_;
+            queuedQsy_.reset();
+            if (generation == radioGeneration_ && !isTciMode(settings_.mode) && canQsy(hz))
+                sendQsy(hz, this);
+            updateQsyControls();
+        }
         const bool autoReadDial = (settings_.mode == ReceiverMode::SdrIq && settings_.centerHz == 0) ||
             (settings_.mode == ReceiverMode::Audio &&
              (network_.listening() || settings_.network.spectrum || settings_.misc.cwOnly));
@@ -1712,10 +1989,13 @@ private:
     bool shownRunning_ = false;
     wxFrame *scope_ = nullptr, *calls_ = nullptr;
     wxListCtrl* callsList_ = nullptr;
+    wxButton* callsQsyButton_ = nullptr;
     wxPanel* transcriptPane_ = nullptr;
     wxPanel* bandmapHeading_ = nullptr;
     wxStaticText* waterfallHeading_ = nullptr;
     wxStaticText* transcriptHeading_ = nullptr;
+    wxButton* pinButton_ = nullptr;
+    wxButton* transcriptQsyButton_ = nullptr;
     wxTextCtrl* transcriptText_ = nullptr;
     bool showBandmap_ = true, onTop_ = false, blind_ = false, viewInitialized_ = false, transcriptLive_ = false;
     BandmapLayout plot_;
@@ -1728,9 +2008,11 @@ private:
     int wheel_ = 0;
     std::vector<Channel> channels_;
     std::optional<Channel> transcript_;
+    std::optional<FrequencyPin> frequencyPin_;
     std::int64_t transcriptRfHz_ = 0;
     std::vector<CallsignSpan> transcriptSpans_;
     std::future<std::int64_t> pending_;
+    std::optional<std::pair<unsigned, std::int64_t>> queuedQsy_;
     std::int64_t catDial_ = 0;
     std::int64_t streamCenterHz_ = 0, tciDial_ = 0;
     CaptureSpectrum consoleSpectrum_;

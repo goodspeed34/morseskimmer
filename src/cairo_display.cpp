@@ -376,8 +376,8 @@ void SignalDisplay::paintOverlay(cairo_t* cr, BandmapLayout layout, ReceiverBand
 
     const auto chosen = std::find_if(channels.begin(), channels.end(),
                                     [selected](const Channel& channel) { return channel.id == selected; });
-    if (chosen != channels.end()) {
-        const int y = view.yAt(chosen->hz);
+    if (options.pinnedHz || chosen != channels.end()) {
+        const int y = view.yAt(options.pinnedHz ? *options.pinnedHz : chosen->hz);
         if (y >= view.top && y < view.bottom) {
             color(cr, selectedColor);
             cairo_move_to(cr, layout.left, y + 0.5);

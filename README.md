@@ -139,6 +139,14 @@ packages include the Simplified Chinese translation.
    adjust the palette. **Commands → Blind Mode**
    pauses decoding while leaving the waterfall and scope active.
 
+To follow a frequency through a CW exchange, open a signal transcript and click
+**Pin frequency**, or Shift-click the desired frequency in the waterfall.
+The transcript stays open during quiet gaps and can follow an unambiguous
+reply within 50 Hz of the pin. Click **Unpin frequency** to stop following
+while keeping the collected text visible.
+With radio control available, click **QSY** in the transcript header or select
+a row in **Callsigns** and click **QSY** to tune to that frequency.
+
 See the [CW Skimmer comparison](AUDIT.md) for the supported workflows and
 remaining compatibility gaps.
 
