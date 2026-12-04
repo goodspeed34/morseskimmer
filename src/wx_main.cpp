@@ -13,11 +13,13 @@
 #include <wx/dcbuffer.h>
 #include <wx/fileconf.h>
 #include <wx/filename.h>
+#include <wx/intl.h>
 #include <wx/listctrl.h>
 #include <wx/notebook.h>
 #include <wx/rawbmp.h>
 #include <wx/spinctrl.h>
 #include <wx/stdpaths.h>
+#include <wx/translation.h>
 
 #include <algorithm>
 #include <chrono>
@@ -81,11 +83,25 @@ void importLegacyFile(const wxString& source, const wxString& destination) {
 enum Action {
     Capture = wxID_HIGHEST + 1, Scope, Calls, Blind, Waterfall, Setup, ReadDial, Tune,
     Clear, Collapse, Bandmap, AlwaysOnTop, DataFolder, EmailAuthor, Website, SourceCode, Licenses,
-    FilterLabels, LabelMenu, DeleteLabels, VerifiedLabels, AllLabels, RawLabels, Show599
+    FilterLabels, LabelMenu, DeleteLabels, VerifiedLabels, AllLabels, RawLabels, Show599,
+    LanguageSystem, LanguageEnglish, LanguageChinese
 };
 
+void initializeTranslations(const std::string& selection) {
+    wxTranslations::Set(new wxTranslations());
+    const auto executableDir = wxFileName(wxStandardPaths::Get().GetExecutablePath()).GetPath();
+    wxFileTranslationsLoader::AddCatalogLookupPathPrefix(executableDir + wxFILE_SEP_PATH + "locale");
+    wxFileTranslationsLoader::AddCatalogLookupPathPrefix(
+        executableDir + wxFILE_SEP_PATH + ".." + wxFILE_SEP_PATH + "share" + wxFILE_SEP_PATH + "locale");
+    auto* translations = wxTranslations::Get();
+    const wxLanguage language = selection == "zh_CN" ? wxLANGUAGE_CHINESE_SIMPLIFIED
+        : selection == "en" ? wxLANGUAGE_ENGLISH_US : wxLANGUAGE_DEFAULT;
+    translations->SetLanguage(language);
+    translations->AddCatalog("morseskimmer", wxLANGUAGE_ENGLISH_US);
+}
+
 void showLicenses(wxWindow* parent) {
-    wxDialog dialog(parent, wxID_ANY, "Licenses");
+    wxDialog dialog(parent, wxID_ANY, _("Licenses"));
     auto* layout = new wxBoxSizer(wxVERTICAL);
     auto* notebook = new wxNotebook(&dialog, wxID_ANY);
     const auto addPage = [notebook](const wxString& title, const char* text) {
@@ -93,16 +109,16 @@ void showLicenses(wxWindow* parent) {
                                         wxDefaultPosition, wxDefaultSize,
                                         wxTE_MULTILINE | wxTE_READONLY);
         contents->SetFont(wxFontInfo(10).Family(wxFONTFAMILY_TELETYPE));
-        contents->SetToolTip("Read the license text for this component.");
+        contents->SetToolTip(_("Read the license text for this component."));
         notebook->AddPage(contents, title);
     };
-    addPage("Morse Skimmer", kMorseSkimmerLicense);
-    addPage("Third-party components", kThirdPartyLicenses);
+    addPage(_("Morse Skimmer"), kMorseSkimmerLicense);
+    addPage(_("Third-party components"), kThirdPartyLicenses);
     layout->Add(notebook, 1, wxEXPAND | wxALL, dialog.FromDIP(8));
     layout->Add(dialog.CreateButtonSizer(wxOK), 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM,
                 dialog.FromDIP(8));
-    notebook->SetToolTip("Switch between the Morse Skimmer license and third-party licenses.");
-    if (auto* button = dialog.FindWindow(wxID_OK)) button->SetToolTip("Close the license viewer.");
+    notebook->SetToolTip(_("Switch between the Morse Skimmer license and third-party licenses."));
+    if (auto* button = dialog.FindWindow(wxID_OK)) button->SetToolTip(_("Close the license viewer."));
     dialog.SetSizer(layout);
     dialog.SetClientSize(dialog.FromDIP(wxSize(760, 560)));
     dialog.CentreOnParent();
@@ -296,7 +312,7 @@ wxString radioName(RadioBackend backend) {
     case RadioBackend::Rigctld: return "rigctld";
     case RadioBackend::Flrig: return "FLrig";
     case RadioBackend::OmniRig: return "OmniRig";
-    default: return "CAT off";
+    default: return _("CAT off");
     }
 }
 
@@ -305,6 +321,8 @@ public:
     MainWindow() : wxFrame(nullptr, wxID_ANY, "Morse Skimmer", wxDefaultPosition, wxSize(900, 590)), timer_(this) {
         SetMinSize(wxSize(620, 380));
         loadSettings();
+        initializeTranslations(settings_.misc.language);
+        SetTitle(_("Morse Skimmer"));
         display_.configure(appearance_);
         createMenu();
         auto* body = new wxPanel(this);
@@ -316,7 +334,7 @@ public:
             display_.paintOverlay(cr, plot_, receiverBand(settings_.mode), channels_, liveId(), receiver_.running(),
                                   labelOptions(), colors);
         });
-        chart_->SetToolTip("Drag or scroll to pan through frequency. Click a signal or callsign label to open its transcript.");
+        chart_->SetToolTip(_("Drag or scroll to pan through frequency. Click a signal or callsign label to open its transcript."));
         col->Add(chart_, 1, wxEXPAND);
         chart_->Bind(wxEVT_SIZE, [this](wxSizeEvent& e) {
             updateView(e.GetSize().x, e.GetSize().y);
@@ -346,12 +364,12 @@ public:
         transcriptPane_ = new wxPanel(body);
         auto* transcriptLayout = new wxBoxSizer(wxVERTICAL);
         transcriptHeading_ = new wxStaticText(transcriptPane_, wxID_ANY, "");
-        transcriptHeading_->SetToolTip("Shows the selected signal's frequency, speed, and decoder state.");
+        transcriptHeading_->SetToolTip(_("Shows the selected signal's frequency, speed, and decoder state."));
         transcriptLayout->Add(transcriptHeading_, 0, wxEXPAND | wxBOTTOM, 4);
         transcriptText_ = new wxTextCtrl(transcriptPane_, wxID_ANY, {}, wxDefaultPosition, wxSize(-1, 66),
                                         wxTE_MULTILINE | wxTE_READONLY | wxTE_RICH2);
         transcriptText_->SetFont(wxFontInfo(11).Family(wxFONTFAMILY_TELETYPE));
-        transcriptText_->SetToolTip("Live decoded text for the selected signal. Focus this text to hold a readable snapshot.");
+        transcriptText_->SetToolTip(_("Live decoded text for the selected signal. Focus this text to hold a readable snapshot."));
         transcriptText_->Bind(wxEVT_MOUSEWHEEL, [this](wxMouseEvent& e) {
             transcriptText_->SetFocus();
             e.Skip();
@@ -374,12 +392,12 @@ public:
         try {
             masterCalls_ = readMasterCalls(settings_.calls);
         } catch (const std::exception& error) {
-            message_ = wxString::FromUTF8(error.what());
+            message_ = wxGetTranslation(wxString::FromUTF8(error.what()));
         }
         try {
             network_.configure(settings_.network, settings_.operatorInfo);
         } catch (const std::exception& error) {
-            message_ = wxString::FromUTF8(error.what());
+            message_ = wxGetTranslation(wxString::FromUTF8(error.what()));
         }
         status();
         Bind(wxEVT_TIMER, [this](wxTimerEvent&) { tick(); }, timer_.GetId());
@@ -394,36 +412,42 @@ public:
 private:
     void createMenu() {
         auto* file = new wxMenu;
-        file->AppendCheckItem(Capture, "&Start / Stop Receiver\tF2", "Start or stop audio capture and CW decoding.");
-        file->Append(wxID_EXIT, "E&xit", "Close Morse Skimmer.");
+        file->AppendCheckItem(Capture, _("&Start / Stop Receiver\tF2"), _("Start or stop audio capture and CW decoding."));
+        auto* languages = new wxMenu;
+        languages->AppendRadioItem(LanguageSystem, _("System default"), _("Follow the operating system language."));
+        languages->AppendRadioItem(LanguageEnglish, _("English"), _("Use the English interface."));
+        languages->AppendRadioItem(LanguageChinese, _("Simplified Chinese"), _("Use the Simplified Chinese interface."));
+        file->AppendSubMenu(languages, _("Language"));
+        file->AppendSeparator();
+        file->Append(wxID_EXIT, _("E&xit"), _("Close Morse Skimmer."));
         auto* view = new wxMenu;
-        view->AppendCheckItem(Bandmap, "&Bandmap", "Show or hide callsign labels beside the waterfall.");
-        view->AppendCheckItem(Scope, "Band &Scope\tF3", "Show or hide the separate band scope window.");
-        view->AppendCheckItem(Calls, "&Callsigns\tF4", "Show or hide the decoded callsign list.");
+        view->AppendCheckItem(Bandmap, _("&Bandmap"), _("Show or hide callsign labels beside the waterfall."));
+        view->AppendCheckItem(Scope, _("Band &Scope\tF3"), _("Show or hide the separate band scope window."));
+        view->AppendCheckItem(Calls, _("&Callsigns\tF4"), _("Show or hide the decoded callsign list."));
         view->AppendSeparator();
-        view->Append(Waterfall, "&Waterfall Settings...", "Adjust waterfall brightness, contrast, gamma, and palette.");
-        view->Append(Setup, "&Settings...", "Configure receiver, audio, radio control, and decoding options.");
-        view->AppendCheckItem(AlwaysOnTop, "Always on &Top", "Keep the main window above other windows.");
+        view->Append(Waterfall, _("&Waterfall Settings..."), _("Adjust waterfall brightness, contrast, gamma, and palette."));
+        view->Append(Setup, _("&Settings..."), _("Configure receiver, audio, radio control, and decoding options."));
+        view->AppendCheckItem(AlwaysOnTop, _("Always on &Top"), _("Keep the main window above other windows."));
         auto* commands = new wxMenu;
-        commands->Append(ReadDial, "&Read Dial Frequency", "Read the radio's current dial frequency.");
-        commands->Append(Tune, "&Tune at...\tCtrl+F", "Enter a frequency in hertz and tune the radio.");
-        commands->AppendCheckItem(Blind, "&Blind Mode", "Pause decoding while keeping the waterfall and scope active.");
-        commands->Append(Collapse, "Close &Transcript\tEscape", "Close the selected signal transcript.");
-        commands->Append(Clear, "R&eset Decode Session", "Clear decoded signals and restart signal detection.");
+        commands->Append(ReadDial, _("&Read Dial Frequency"), _("Read the radio's current dial frequency."));
+        commands->Append(Tune, _("&Tune at...\tCtrl+F"), _("Enter a frequency in hertz and tune the radio."));
+        commands->AppendCheckItem(Blind, _("&Blind Mode"), _("Pause decoding while keeping the waterfall and scope active."));
+        commands->Append(Collapse, _("Close &Transcript\tEscape"), _("Close the selected signal transcript."));
+        commands->Append(Clear, _("R&eset Decode Session"), _("Clear decoded signals and restart signal detection."));
         auto* help = new wxMenu;
-        help->Append(DataFolder, "&Data Folder", "Open the folder containing callsign data files.");
+        help->Append(DataFolder, _("&Data Folder"), _("Open the folder containing callsign data files."));
         help->AppendSeparator();
-        help->Append(EmailAuthor, "Email the &Author", "Open an email to the Morse Skimmer author.");
-        help->Append(Website, "&Website", "Open the Morse Skimmer project website.");
-        help->Append(SourceCode, "Source &Code", "Open the Morse Skimmer source repository.");
-        help->Append(Licenses, "&Licenses", "View Morse Skimmer and third-party license texts.");
+        help->Append(EmailAuthor, _("Email the &Author"), _("Open an email to the Morse Skimmer author."));
+        help->Append(Website, _("&Website"), _("Open the Morse Skimmer project website."));
+        help->Append(SourceCode, _("Source &Code"), _("Open the Morse Skimmer source repository."));
+        help->Append(Licenses, _("&Licenses"), _("View Morse Skimmer and third-party license texts."));
         help->AppendSeparator();
-        help->Append(wxID_ABOUT, "&About Morse Skimmer", "Show the application version and project information.");
+        help->Append(wxID_ABOUT, _("&About Morse Skimmer"), _("Show the application version and project information."));
         auto* bar = new wxMenuBar;
-        bar->Append(file, "&File");
-        bar->Append(view, "&View");
-        bar->Append(commands, "&Commands");
-        bar->Append(help, "&Help");
+        bar->Append(file, _("&File"));
+        bar->Append(view, _("&View"));
+        bar->Append(commands, _("&Commands"));
+        bar->Append(help, _("&Help"));
         SetMenuBar(bar);
         Bind(wxEVT_MENU, [this](wxCommandEvent& e) { perform(e.GetId()); });
     }
@@ -464,21 +488,24 @@ private:
     }
 
     void status() {
-        const wxString state = connectingTci_ ? "Connecting to TCI…" :
-                               receiver_.running() ? (blind_ ? "Blind mode" : "Receiving") : "Receiver stopped";
+        const wxString state = connectingTci_ ? _("Connecting to TCI…") :
+                               receiver_.running() ? (blind_ ? _("Blind mode") : _("Receiving")) : _("Receiver stopped");
         SetStatusText(state, 0);
-        SetStatusText(wxString::Format("Decoders %zu / %d", channels_.size(), decoderLimit(settings_.misc)), 1);
+        SetStatusText(wxString::Format(_("Decoders %zu / %d"), channels_.size(), decoderLimit(settings_.misc)), 1);
         const bool console = settings_.mode == ReceiverMode::SdrConsole;
         const bool tciMode = isTciMode(settings_.mode);
         wxString radio = radioName(settings_.radio.backend);
         if (console) radio = "SDRConsole V3";
-        else if (tciMode) radio = settings_.mode == ReceiverMode::TciAf ? "TCI AF" : "TCI IQ";
+        else if (tciMode) radio = settings_.mode == ReceiverMode::TciAf ? _("TCI AF") : _("TCI IQ");
         SetStatusText(message_.empty() ? radio : message_, 2);
-        SetStatusText(network_.listening() ? wxString::Format("Telnet users %zu", network_.users()) : "", 3);
+        SetStatusText(network_.listening() ? wxString::Format(_("Telnet users %zu"), network_.users()) : "", 3);
         for (const auto& item : {std::pair{Capture, capturing()}, std::pair{Scope, visible(scope_)},
                                  std::pair{Calls, visible(calls_)}, std::pair{Blind, blind_},
                                  std::pair{Bandmap, showBandmap_}, std::pair{AlwaysOnTop, onTop_}})
             GetMenuBar()->Check(item.first, item.second);
+        GetMenuBar()->Check(LanguageSystem, settings_.misc.language == "system");
+        GetMenuBar()->Check(LanguageEnglish, settings_.misc.language == "en");
+        GetMenuBar()->Check(LanguageChinese, settings_.misc.language == "zh_CN");
         toolbar_->ToggleTool(Capture, capturing());
         toolbar_->ToggleTool(Scope, visible(scope_));
         toolbar_->ToggleTool(Calls, visible(calls_));
@@ -490,8 +517,8 @@ private:
         const auto* tci = receiver_.tci();
         const bool showCenter = console && settings_.radio.backend == RadioBackend::None;
         const auto frequency = showCenter ? rfOrigin() : dialFrequency();
-        dialButton_->SetLabel(frequency ? wxString::Format("%.3f kHz", frequency / 1000.0)
-                                        : wxString(showCenter ? "Center frequency" : "Read dial"));
+        dialButton_->SetLabel(frequency ? wxString::Format(_("%.3f kHz"), frequency / 1000.0)
+                                        : wxString(showCenter ? _("Center frequency") : _("Read dial")));
         const bool canTune = tciMode ? tci != nullptr : !showCenter && !pending_.valid();
         dialButton_->Enable(canTune);
         toolbar_->EnableTool(Tune, canTune);
@@ -507,12 +534,12 @@ private:
         for (const auto& tool : tools) {
             const auto image = tool.action == Capture ? startIcon_ : toolBitmap(tool.action);
             if (tool.action == Capture || tool.action == Scope || tool.action == Calls || tool.action == Blind)
-                toolbar_->AddCheckTool(tool.action, tool.label, image, wxNullBitmap);
+                toolbar_->AddCheckTool(tool.action, wxGetTranslation(wxString::FromUTF8(tool.label)), image, wxNullBitmap);
             else
-                toolbar_->AddTool(tool.action, tool.label, image);
+                toolbar_->AddTool(tool.action, wxGetTranslation(wxString::FromUTF8(tool.label)), image);
         }
         toolbar_->AddStretchableSpace();
-        dialButton_ = new wxButton(toolbar_, ReadDial, "Read dial", wxDefaultPosition, wxSize(116, -1));
+        dialButton_ = new wxButton(toolbar_, ReadDial, _("Read dial"), wxDefaultPosition, wxSize(116, -1));
         toolbar_->AddControl(dialButton_);
         dialButton_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { perform(ReadDial); });
         toolbar_->Realize();
@@ -525,20 +552,20 @@ private:
     void createBandmapToolbar(wxPanel* body, wxBoxSizer* layout) {
         auto* row = new wxBoxSizer(wxHORIZONTAL);
         waterfallHeading_ = new wxStaticText(body, wxID_ANY, "");
-        waterfallHeading_->SetToolTip("Shows whether the waterfall's frequency ruler displays audio pitch or receiver offset.");
+        waterfallHeading_->SetToolTip(_("Shows whether the waterfall's frequency ruler displays audio pitch or receiver offset."));
         row->Add(waterfallHeading_, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, 10);
         bandmapHeading_ = new wxPanel(body);
         auto* group = new wxBoxSizer(wxHORIZONTAL);
-        auto* title = new wxStaticText(bandmapHeading_, wxID_ANY, "Bandmap");
-        title->SetToolTip("Decoded callsign labels are aligned to their signal frequencies.");
+        auto* title = new wxStaticText(bandmapHeading_, wxID_ANY, _("Bandmap"));
+        title->SetToolTip(_("Decoded callsign labels are aligned to their signal frequencies."));
         group->Add(title, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, 6);
         auto* toolbar = new wxToolBar(bandmapHeading_, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                                       wxTB_HORIZONTAL | wxTB_FLAT | wxTB_NODIVIDER | wxTB_NOALIGN);
         toolbar->SetToolBitmapSize(FromDIP(wxSize(22, 22)));
-        toolbar->AddCheckTool(FilterLabels, "Filter Labels", toolBitmap(FilterLabels), wxNullBitmap);
-        toolbar->AddTool(LabelMenu, "Label Options", toolBitmap(LabelMenu));
+        toolbar->AddCheckTool(FilterLabels, _("Filter Labels"), toolBitmap(FilterLabels), wxNullBitmap);
+        toolbar->AddTool(LabelMenu, _("Label Options"), toolBitmap(LabelMenu));
         toolbar->AddSeparator();
-        toolbar->AddTool(DeleteLabels, "Delete All Labels", toolBitmap(DeleteLabels));
+        toolbar->AddTool(DeleteLabels, _("Delete All Labels"), toolBitmap(DeleteLabels));
         toolbar->Realize();
         toolbar->ToggleTool(FilterLabels, filteringLabels_);
         toolbar->Bind(wxEVT_TOOL, [this](wxCommandEvent& event) {
@@ -563,12 +590,12 @@ private:
 
     void showLabelMenu(wxToolBar& toolbar) {
         wxMenu menu;
-        menu.AppendRadioItem(VerifiedLabels, "Verified Calls", "Show calls that meet the selected validation level.");
-        menu.AppendRadioItem(AllLabels, "All Calls", "Show up to three recent distinct calls for each signal.");
-        menu.AppendRadioItem(RawLabels, "Raw Text", "Show recent decoded text without callsign filtering.");
+        menu.AppendRadioItem(VerifiedLabels, _("Verified Calls"), _("Show calls that meet the selected validation level."));
+        menu.AppendRadioItem(AllLabels, _("All Calls"), _("Show up to three recent distinct calls for each signal."));
+        menu.AppendRadioItem(RawLabels, _("Raw Text"), _("Show recent decoded text without callsign filtering."));
         menu.Check(VerifiedLabels + static_cast<int>(labelMode_), true);
         menu.AppendSeparator();
-        menu.AppendCheckItem(Show599, "Show 599", "Show a report badge when a signal decodes 599.");
+        menu.AppendCheckItem(Show599, _("Show 599"), _("Show a report badge when a signal decodes 599."));
         menu.Check(Show599, showReports_);
         menu.Bind(wxEVT_MENU, [this, &toolbar](wxCommandEvent& event) {
             if (event.GetId() == Show599) showReports_ = event.IsChecked();
@@ -594,8 +621,8 @@ private:
             bandmapHeading_->GetParent()->Layout();
         }
         plot_.rfCenterHz = waterfallCenterHz();
-        const wxString title = plot_.rfCenterHz ? "Waterfall  |  RF kHz" :
-                               isAudioMode(settings_.mode) ? "Waterfall  |  Audio Hz" : "Waterfall  |  Offset Hz";
+        const wxString title = plot_.rfCenterHz ? _("Waterfall  |  RF kHz") :
+                               isAudioMode(settings_.mode) ? _("Waterfall  |  Audio Hz") : _("Waterfall  |  Offset Hz");
         if (waterfallHeading_->GetLabel() != title) waterfallHeading_->SetLabel(title);
         plot_.scaleRight = plot_.right - (showBandmap_ ? bandmapWidth : 0);
         plot_.waterfallRight = plot_.scaleRight - (plot_.rfCenterHz ? 80 : 60);
@@ -658,9 +685,9 @@ private:
     void updateTranscript(bool force = false) {
         if (!transcript_) return;
         const auto& channel = *transcript_;
-        const auto state = transcriptLive_ ? wxString::FromUTF8(channelStateName(channel.state)) : wxString("Signal ended");
-        auto title = wxString::Format("Transcript  |  %d Hz", channel.hz);
-        if (channel.wpm > 0) title += wxString::Format("  |  %d WPM", channel.wpm);
+        const auto state = transcriptLive_ ? wxGetTranslation(wxString::FromUTF8(channelStateName(channel.state))) : wxString(_("Signal ended"));
+        auto title = wxString::Format(_("Transcript  |  %d Hz"), channel.hz);
+        if (channel.wpm > 0) title += wxString::Format(_("  |  %d WPM"), channel.wpm);
         title += "  |  " + state;
         if (title != transcriptHeading_->GetLabel()) transcriptHeading_->SetLabel(title);
         if (!force && wxWindow::FindFocus() == transcriptText_) return;
@@ -790,11 +817,11 @@ private:
         auto*& window = action == Scope ? scope_ : calls_;
         if (!window) {
             const bool scope = action == Scope;
-            window = new wxFrame(this, wxID_ANY, scope ? "Band Scope" : "Callsigns", wxDefaultPosition,
+            window = new wxFrame(this, wxID_ANY, scope ? _("Band Scope") : _("Callsigns"), wxDefaultPosition,
                                  scope ? wxSize(630, 150) : wxSize(335, 380),
                                  wxCAPTION | wxCLOSE_BOX | wxFRAME_TOOL_WINDOW | (scope ? 0 : wxRESIZE_BORDER));
-            window->SetToolTip(scope ? "A compact view of signal power across the receiver's frequency range."
-                                     : "Activate a row to select that signal and open its transcript.");
+            window->SetToolTip(scope ? _("A compact view of signal power across the receiver's frequency range.")
+                                     : _("Activate a row to select that signal and open its transcript."));
             setWindowTransitions(*window, settings_.misc.disableAnimation);
             if (scope) {
                 scopeChart_ = new Chart(window, [this](auto* cr, int w, int h, CanvasColors colors) {
@@ -802,13 +829,13 @@ private:
                                    liveId() ? std::optional<int>(transcript_->hz) : std::nullopt, receiver_.running(),
                                    colors);
                 });
-                scopeChart_->SetToolTip("Band Scope shows the receiver spectrum; the marker identifies the selected signal.");
+                scopeChart_->SetToolTip(_("Band Scope shows the receiver spectrum; the marker identifies the selected signal."));
             } else {
                 callsList_ = new wxListCtrl(window, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                                             wxLC_REPORT | wxLC_SINGLE_SEL);
-                callsList_->SetToolTip("Activate a row to select the signal and show its live transcript.");
-                callsList_->InsertColumn(0, "Frequency (Hz)", wxLIST_FORMAT_LEFT, 105);
-                callsList_->InsertColumn(1, "Callsigns", wxLIST_FORMAT_LEFT, 205);
+                callsList_->SetToolTip(_("Activate a row to select the signal and show its live transcript."));
+                callsList_->InsertColumn(0, _("Frequency (Hz)"), wxLIST_FORMAT_LEFT, 105);
+                callsList_->InsertColumn(1, _("Callsigns"), wxLIST_FORMAT_LEFT, 205);
                 callsList_->Bind(wxEVT_LIST_ITEM_ACTIVATED, [this](wxListEvent& e) {
                     select(callsList_->GetItemData(e.GetIndex()), true);
                 });
@@ -983,7 +1010,7 @@ private:
             } catch (const std::exception& error) {
                 stop();
                 updateChannels({});
-                message_ = wxString::FromUTF8(error.what());
+                message_ = wxGetTranslation(wxString::FromUTF8(error.what()));
             }
         }, [this] {
             masterCalls_ = readMasterCalls(settings_.calls);
@@ -993,27 +1020,27 @@ private:
 
     void waterfallSettings() {
         const auto original = appearance_;
-        wxDialog dialog(this, wxID_ANY, "Waterfall Settings");
+        wxDialog dialog(this, wxID_ANY, _("Waterfall Settings"));
         setWindowTransitions(dialog, settings_.misc.disableAnimation);
         auto* layout = new wxBoxSizer(wxVERTICAL);
         const auto slider = [&](const wxString& label, int value) {
-            auto* caption = new wxStaticText(&dialog, wxID_ANY, label);
+            auto* caption = new wxStaticText(&dialog, wxID_ANY, _(label));
             const auto help = label == "Brightness" ? "Adjust the overall brightness of waterfall signals."
                 : label == "Contrast" ? "Adjust the difference between weak and strong waterfall signals."
                 : "Adjust the waterfall's gamma response for mid-level signal intensity.";
-            caption->SetToolTip(help);
+            caption->SetToolTip(_(help));
             layout->Add(caption, 0, wxALL, 8);
             auto* field = new wxSlider(&dialog, wxID_ANY, value, 0, 100, wxDefaultPosition, wxSize(265, -1));
-            field->SetToolTip(help);
+            field->SetToolTip(_(help));
             layout->Add(field, 0, wxLEFT | wxRIGHT | wxEXPAND, 10);
             return field;
         };
         auto* brightness = slider("Brightness", original.brightness);
         auto* contrast = slider("Contrast", original.contrast);
         auto* gamma = slider("Gamma", original.gamma);
-        auto* palette = new wxCheckBox(&dialog, wxID_ANY, "Color palette");
+        auto* palette = new wxCheckBox(&dialog, wxID_ANY, _("Color palette"));
         palette->SetValue(original.color);
-        palette->SetToolTip("Use the color palette for signal intensity, or a monochrome waterfall.");
+        palette->SetToolTip(_("Use the color palette for signal intensity, or a monochrome waterfall."));
         layout->Add(palette, 0, wxALL, 10);
         const auto preview = [&](wxCommandEvent&) {
             appearance_ = {brightness->GetValue(), contrast->GetValue(), gamma->GetValue(), palette->GetValue()};
@@ -1023,8 +1050,8 @@ private:
         for (auto* field : {brightness, contrast, gamma}) field->Bind(wxEVT_SLIDER, preview);
         palette->Bind(wxEVT_CHECKBOX, preview);
         layout->Add(dialog.CreateSeparatedButtonSizer(wxOK | wxCANCEL), 0, wxALL | wxEXPAND, 8);
-        if (auto* button = dialog.FindWindow(wxID_OK)) button->SetToolTip("Save the waterfall appearance settings.");
-        if (auto* button = dialog.FindWindow(wxID_CANCEL)) button->SetToolTip("Discard appearance changes and close this dialog.");
+        if (auto* button = dialog.FindWindow(wxID_OK)) button->SetToolTip(_("Save the waterfall appearance settings."));
+        if (auto* button = dialog.FindWindow(wxID_CANCEL)) button->SetToolTip(_("Discard appearance changes and close this dialog."));
         dialog.SetSizerAndFit(layout);
         if (dialog.ShowModal() != wxID_OK) {
             appearance_ = original;
@@ -1093,7 +1120,7 @@ private:
         pendingRadioGeneration_ = radioGeneration_;
         automaticRead_ = automatic;
         quietRadioRequest_ = automatic || remote;
-        if (!automatic) message_ = hz ? "Tuning receiver..." : "Reading dial...";
+        if (!automatic) message_ = hz ? _("Tuning receiver...") : _("Reading dial...");
     }
 
     std::string networkCommand(const std::string& command) {
@@ -1215,6 +1242,24 @@ private:
                 break;
             case Clear: receiver_.reset(); display_.clear(); updateChannels({}); select(0); break;
             case DeleteLabels: receiver_.resetDecoders(); updateChannels({}); break;
+            case LanguageSystem:
+            case LanguageEnglish:
+            case LanguageChinese: {
+                const std::string language = action == LanguageChinese ? "zh_CN"
+                    : action == LanguageEnglish ? "en" : "system";
+                if (settings_.misc.language != language) {
+                    const auto previous = settings_.misc.language;
+                    settings_.misc.language = language;
+                    writeAppSettings(*config_, settings_);
+                    if (!config_->Flush()) {
+                        settings_.misc.language = previous;
+                        writeAppSettings(*config_, settings_);
+                        throw std::runtime_error("Could not save the language preference.");
+                    }
+                    message_ = _("Language saved. Restart Morse Skimmer to apply it.");
+                }
+                break;
+            }
             case Collapse: select(0); return;
             case Setup: if (!settingsOpen_ && (!pending_.valid() || automaticRead_)) setup(); break;
             case Waterfall: waterfallSettings(); break;
@@ -1223,10 +1268,10 @@ private:
                 if (isTciMode(settings_.mode) ? !receiver_.tci() : pending_.valid()) break;
                 if (!isTciMode(settings_.mode) && settings_.radio.backend == RadioBackend::None) { setup(); break; }
                 const auto dial = dialFrequency();
-                wxTextEntryDialog dialog(this, "Dial frequency (Hz)", "Tune Receiver",
+                wxTextEntryDialog dialog(this, _("Dial frequency (Hz)"), _("Tune Receiver"),
                                          dial ? wxString::Format("%lld", static_cast<long long>(dial)) : wxString{});
                 setWindowTransitions(dialog, settings_.misc.disableAnimation);
-                const auto frequencyHelp = "Enter the target radio frequency in hertz, from 1 Hz to 100 GHz.";
+                const auto frequencyHelp = _("Enter the target radio frequency in hertz, from 1 Hz to 100 GHz.");
                 dialog.SetToolTip(frequencyHelp);
                 for (auto child = dialog.GetChildren().GetFirst(); child; child = child->GetNext()) {
                     if (auto* field = wxDynamicCast(child->GetData(), wxTextCtrl)) {
@@ -1234,14 +1279,14 @@ private:
                         break;
                     }
                 }
-                if (auto* button = dialog.FindWindow(wxID_OK)) button->SetToolTip("Send this frequency to the radio.");
-                if (auto* button = dialog.FindWindow(wxID_CANCEL)) button->SetToolTip("Close without tuning the radio.");
+                if (auto* button = dialog.FindWindow(wxID_OK)) button->SetToolTip(_("Send this frequency to the radio."));
+                if (auto* button = dialog.FindWindow(wxID_CANCEL)) button->SetToolTip(_("Close without tuning the radio."));
                 if (dialog.ShowModal() != wxID_OK) break;
                 wxLongLong_t hz;
                 if (!dialog.GetValue().ToLongLong(&hz) || hz < 1 || hz > 100000000000LL)
                     throw std::runtime_error("Enter a positive frequency in hertz, up to 100 GHz.");
                 if (isTciMode(settings_.mode) || settings_.radio.backend != RadioBackend::OmniRig ||
-                    wxMessageBox("OmniRig will tune in simplex mode. Continue?", "Tune with OmniRig",
+                    wxMessageBox(_("OmniRig will tune in simplex mode. Continue?"), _("Tune with OmniRig"),
                                  wxYES_NO | wxNO_DEFAULT | messageIcon(wxICON_QUESTION), this) == wxYES)
                     request(hz);
                 break;
@@ -1264,16 +1309,15 @@ private:
                 // The zero asks for no icon of its own: wx supplies an information
                 // icon by default, and messageIcon turns that into wxICON_NONE for
                 // the AppImage, whose GTK cannot draw it.
-                wxMessageBox(wxString::FromUTF8(
-                                 "Morse Skimmer " MS_VERSION "\n"
-                                 "Copyright © 2026 Gong BI1XJT <BI1XJT@rad1o.cn>\n"
-                                 "GPL-3.0-or-later · CW decoding by libmorsedec"),
-                             "About Morse Skimmer", wxOK | messageIcon(0), this);
+                wxMessageBox(wxString::Format(
+                                 _("Morse Skimmer %s\nCopyright © 2026 Gong BI1XJT <BI1XJT@rad1o.cn>\nGPL-3.0-or-later · CW decoding by libmorsedec"),
+                                 wxString::FromUTF8(MS_VERSION)),
+                             _("About Morse Skimmer"), wxOK | messageIcon(0), this);
                 break;
             default: return;
             }
         } catch (const std::exception& error) {
-            wxMessageBox(wxString::FromUTF8(error.what()), "Morse Skimmer", wxOK | messageIcon(wxICON_WARNING), this);
+            wxMessageBox(wxGetTranslation(wxString::FromUTF8(error.what())), _("Morse Skimmer"), wxOK | messageIcon(wxICON_WARNING), this);
         }
         status();
         updateView(chart_->GetClientSize().x, chart_->GetClientSize().y);
@@ -1338,7 +1382,7 @@ private:
             stop();
             updateChannels({});
             status();
-            wxMessageBox(wxString::FromUTF8(error.what()), isTciMode(settings_.mode) ? "TCI receiver" : "Audio input",
+            wxMessageBox(wxGetTranslation(wxString::FromUTF8(error.what())), isTciMode(settings_.mode) ? _("TCI receiver") : _("Audio input"),
                          wxOK | messageIcon(wxICON_WARNING), this);
         }
         if (pending_.valid() && pending_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
@@ -1349,7 +1393,7 @@ private:
                     catDial_ = updated;
                     dialReadFailed_ = false;
                     if (previousOrigin != rfOrigin()) applyDecodeRange(true);
-                    if (!automaticRead_) message_ = "Dial ready";
+                    if (!automaticRead_) message_ = _("Dial ready");
                 }
             } catch (const std::exception& error) {
                 if (pendingRadioGeneration_ == radioGeneration_) {
@@ -1359,8 +1403,8 @@ private:
                         catch (const std::exception&) { receiver_.stop(); updateChannels({}); }
                     }
                     if (!quietRadioRequest_)
-                        wxMessageBox(wxString::FromUTF8(error.what()), "CAT control", wxOK | messageIcon(wxICON_WARNING), this);
-                    if (!automaticRead_) message_ = "Radio request failed";
+                        wxMessageBox(wxGetTranslation(wxString::FromUTF8(error.what())), _("CAT control"), wxOK | messageIcon(wxICON_WARNING), this);
+                    if (!automaticRead_) message_ = _("Radio request failed");
                 }
             }
             nextDialRead_ = now + (dialReadFailed_ ? std::chrono::seconds(5) : std::chrono::seconds(1));
@@ -1431,7 +1475,7 @@ public:
             frame->Show();
             return true;
         } catch (const std::exception& error) {
-            wxMessageBox(wxString::FromUTF8(error.what()), "Morse Skimmer", wxOK | messageIcon(wxICON_ERROR));
+            wxMessageBox(wxGetTranslation(wxString::FromUTF8(error.what())), _("Morse Skimmer"), wxOK | messageIcon(wxICON_ERROR));
             return false;
         }
     }

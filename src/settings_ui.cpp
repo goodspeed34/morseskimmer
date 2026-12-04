@@ -146,7 +146,8 @@ const std::map<wxString, wxString>& tooltips() {
 
 wxString tooltipFor(const wxString& label) {
     const auto found = tooltips().find(label);
-    return found == tooltips().end() ? "Configure " + label + " in Settings." : found->second;
+    return found == tooltips().end() ? wxString::Format(_("Configure %s in Settings."), _(label))
+                                     : wxGetTranslation(found->second);
 }
 
 struct Page {
@@ -159,11 +160,11 @@ struct Page {
     Page(wxNotebook& book, const wxString& title)
         : window(new wxPanel(&book)), layout(new wxBoxSizer(wxVERTICAL)) {
         window->SetSizer(layout);
-        book.AddPage(window, title);
+        book.AddPage(window, _(title));
     }
 
     void section(const wxString& caption) {
-        auto* box = new wxStaticBoxSizer(wxVERTICAL, window, caption);
+        auto* box = new wxStaticBoxSizer(wxVERTICAL, window, _(caption));
         layout->Add(box, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, window->FromDIP(12));
         group = box;
         fields = nullptr;
@@ -177,7 +178,7 @@ struct Page {
             fields->AddGrowableCol(1);
             group->Add(fields, 0, wxEXPAND | wxALL, window->FromDIP(8));
         }
-        auto* caption = new wxStaticText(parent(), wxID_ANY, label);
+        auto* caption = new wxStaticText(parent(), wxID_ANY, _(label));
         const auto help = tooltipFor(label);
         if (tooltipField) field->SetToolTip(help);
         fields->Add(caption, 0, wxALIGN_CENTER_VERTICAL);
@@ -201,7 +202,9 @@ struct Page {
     }
 
     wxChoice* choice(const wxString& label, const wxArrayString& values, int value) {
-        auto* field = new wxChoice(parent(), wxID_ANY, wxDefaultPosition, wxDefaultSize, values);
+        wxArrayString translatedValues;
+        for (const auto& option : values) translatedValues.Add(wxGetTranslation(option));
+        auto* field = new wxChoice(parent(), wxID_ANY, wxDefaultPosition, wxDefaultSize, translatedValues);
         field->SetSelection(value);
         row(label, field);
         return field;
@@ -215,7 +218,7 @@ struct Page {
     }
 
     wxCheckBox* check(const wxString& label, bool value) {
-        auto* box = new wxCheckBox(parent(), wxID_ANY, label);
+        auto* box = new wxCheckBox(parent(), wxID_ANY, _(label));
         box->SetValue(value);
         box->SetToolTip(tooltipFor(label));
         group->Add(box, 0, wxLEFT | wxRIGHT | wxTOP | wxBOTTOM, window->FromDIP(6));
@@ -224,7 +227,7 @@ struct Page {
     }
 
     wxStaticText* hint(const wxString& text) {
-        auto* message = new wxStaticText(window, wxID_ANY, text);
+        auto* message = new wxStaticText(window, wxID_ANY, _(text));
         message->Wrap(window->FromDIP(472));
         layout->Add(message, 0, wxALL | wxEXPAND, window->FromDIP(14));
         return message;
@@ -307,6 +310,9 @@ AppSettings readAppSettings(const wxConfigBase& c) {
     s.misc.adaptive = c.ReadBool("/Misc/Adaptive", true);
     s.misc.cwOnly = c.ReadBool("/Misc/CWOnly", false);
     s.misc.disableAnimation = c.ReadBool("/Misc/DisableAnimation", false);
+    s.misc.language = string("/Misc/Language", "system");
+    if (s.misc.language != "system" && s.misc.language != "en" && s.misc.language != "zh_CN")
+        s.misc.language = "system";
     return s;
 }
 
@@ -365,6 +371,7 @@ void writeAppSettings(wxConfigBase& c, const AppSettings& s) {
     c.Write("/Misc/Adaptive", s.misc.adaptive);
     c.Write("/Misc/CWOnly", s.misc.cwOnly);
     c.Write("/Misc/DisableAnimation", s.misc.disableAnimation);
+    c.Write("/Misc/Language", wxString::FromUTF8(s.misc.language));
 }
 
 void setWindowTransitions(wxTopLevelWindow& window, bool disabled) {
@@ -382,7 +389,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
                      const wxString& scpFile,
                      const std::function<void(AppSettings)>& apply,
                      const std::function<void()>& callsUpdated) {
-    wxDialog dialog(&parent, wxID_ANY, "Settings", wxDefaultPosition, wxDefaultSize,
+    wxDialog dialog(&parent, wxID_ANY, _("Settings"), wxDefaultPosition, wxDefaultSize,
                     wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
     setWindowTransitions(dialog, s.misc.disableAnimation);
     auto* body = new wxBoxSizer(wxVERTICAL);
@@ -407,14 +414,14 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
     auto* sideband = radio.choice("CW sideband", {"Upper", "Lower"}, s.lowerSideband ? 1 : 0);
     auto* center = radio.text("I/Q center frequency (Hz)", s.centerHz ? wxString::Format("%lld",
                               static_cast<long long>(s.centerHz)) : wxString{}, 12);
-    center->SetHint("Use CAT dial frequency");
+    center->SetHint(_("Use CAT dial frequency"));
     auto* centerHint = radio.hint("Leave the center frequency blank to follow the radio's CAT dial frequency.");
     auto* tciHost = radio.text("TCI host", wxString::FromUTF8(s.tci.host), 255);
     auto* tciPort = radio.number("TCI port", s.tci.port, 1, 65535);
     auto* tciReceiver = radio.choice("TCI receiver", {"RX1", "RX2"}, s.tci.receiver);
     const auto rateChoice = [&](const auto& rates, int initial) {
         wxArrayString names;
-        for (int rate : rates) names.Add(wxString::Format("%d Hz", rate));
+        for (int rate : rates) names.Add(wxString::Format(_("%d Hz"), rate));
         return radio.choice("TCI sample rate", names, std::find(rates.begin(), rates.end(), initial) - rates.begin());
     };
     auto* tciAfRate = rateChoice(tciAfSampleRates, s.tci.afSampleRate);
@@ -431,16 +438,16 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
         auto* pathLayout = new wxBoxSizer(wxHORIZONTAL);
         consolePathRow->SetSizer(pathLayout);
         consolePath = new wxFilePickerCtrl(consolePathRow, wxID_ANY, wxString(s.sdrConsole.dllPath),
-                                           "Select SDRRepeater.dll", "SDRRepeater.dll|SDRRepeater.dll",
+                                           _("Select SDRRepeater.dll"), _("SDRRepeater.dll|SDRRepeater.dll"),
                                            wxDefaultPosition, wxDefaultSize,
                                            wxFLP_OPEN | wxFLP_FILE_MUST_EXIST | wxFLP_USE_TEXTCTRL);
         consolePath->SetToolTip(tooltipFor("SDRRepeater.dll"));
         consolePath->GetTextCtrl()->SetEditable(false);
         consolePath->GetTextCtrl()->SetToolTip(tooltipFor("SDRRepeater.dll"));
-        consolePath->GetTextCtrl()->SetHint("Automatic");
+        consolePath->GetTextCtrl()->SetHint(_("Automatic"));
         pathLayout->Add(consolePath, 1, wxEXPAND);
-        autoDetect = new wxButton(consolePathRow, wxID_ANY, "Auto-detect");
-        autoDetect->SetToolTip("Clear the custom DLL path and search the registered and default SDR Console folders.");
+        autoDetect = new wxButton(consolePathRow, wxID_ANY, _("Auto-detect"));
+        autoDetect->SetToolTip(_("Clear the custom DLL path and search the registered and default SDR Console folders."));
         pathLayout->Add(autoDetect, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, radio.window->FromDIP(6));
         radio.row("SDRRepeater.dll", consolePathRow, false);
         consoleHost = radio.text("Data Repeater host", wxString(s.sdrConsole.host), 255);
@@ -538,7 +545,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
         for (const int candidate : audioSampleRates) {
             if (!supportsSampleRate(receiverMode, candidate)) continue;
             selectableRates.push_back(candidate);
-            const auto index = sampleRate->Append(wxString::Format("%d Hz", candidate));
+            const auto index = sampleRate->Append(wxString::Format(_("%d Hz"), candidate));
             if (candidate == rate) sampleRate->SetSelection(index);
         }
     };
@@ -712,22 +719,23 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
     calls.section("Super Check Partial");
     auto* scpRow = new wxBoxSizer(wxHORIZONTAL);
     auto* scpTime = new wxStaticText(calls.parent(), wxID_ANY, "");
-    scpTime->SetToolTip("Shows when the local Super Check Partial callsign list was last downloaded.");
-    auto* scpUpdate = new wxButton(calls.parent(), wxID_ANY, "Update");
-    scpUpdate->SetToolTip("Download the latest Super Check Partial callsign list.");
+    scpTime->SetToolTip(_("Shows when the local Super Check Partial callsign list was last downloaded."));
+    auto* scpUpdate = new wxButton(calls.parent(), wxID_ANY, _("Update"));
+    scpUpdate->SetToolTip(_("Download the latest Super Check Partial callsign list."));
     scpRow->Add(scpTime, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, 12);
     scpRow->Add(scpUpdate, 0);
     calls.group->Add(scpRow, 0, wxEXPAND | wxALL, calls.window->FromDIP(8));
     const auto refreshScpTime = [&] {
         const wxFileName file(scpFile);
-        scpTime->SetLabel(file.FileExists() ? "Updated " + file.GetModificationTime().Format("%Y-%m-%d %H:%M")
-                                           : wxString("Not downloaded"));
+        scpTime->SetLabel(file.FileExists()
+            ? wxString::Format(_("Updated %s"), file.GetModificationTime().Format("%Y-%m-%d %H:%M"))
+            : wxString(_("Not downloaded")));
         calls.window->Layout();
     };
     refreshScpTime();
     scpUpdate->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) {
         try {
-            wxProgressDialog progress("Super Check Partial", "Downloading callsigns...", 100, &dialog,
+            wxProgressDialog progress(_("Super Check Partial"), _("Downloading callsigns..."), 100, &dialog,
                                       wxPD_APP_MODAL | wxPD_AUTO_HIDE);
             auto future = std::async(std::launch::async, downloadScp);
             while (future.wait_for(std::chrono::milliseconds(100)) != std::future_status::ready)
@@ -754,7 +762,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
             callsUpdated();
             refreshScpTime();
         } catch (const std::exception& error) {
-            wxMessageBox(wxString::FromUTF8(error.what()), "Super Check Partial", wxOK | messageIcon(wxICON_WARNING), &dialog);
+            wxMessageBox(wxGetTranslation(wxString::FromUTF8(error.what())), _("Super Check Partial"), wxOK | messageIcon(wxICON_WARNING), &dialog);
         }
     });
     calls.section("Callsign colors");
@@ -762,8 +770,8 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
     calls.hint("Both callsign files are used for validation. Logger colors come from authorized SKIMMER/STATUS commands.");
 
     body->Add(dialog.CreateSeparatedButtonSizer(wxOK | wxCANCEL), 0, wxALL | wxEXPAND, dialog.FromDIP(10));
-    if (auto* button = dialog.FindWindow(wxID_OK)) button->SetToolTip("Save these settings and apply them.");
-    if (auto* button = dialog.FindWindow(wxID_CANCEL)) button->SetToolTip("Close without saving changes.");
+    if (auto* button = dialog.FindWindow(wxID_OK)) button->SetToolTip(_("Save these settings and apply them."));
+    if (auto* button = dialog.FindWindow(wxID_CANCEL)) button->SetToolTip(_("Close without saving changes."));
     showReceiverMode();
     dialog.SetSizerAndFit(body);
     const auto size = dialog.GetSize();
@@ -826,7 +834,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
             next.radio = {choice, hostname.ToStdWstring(), static_cast<unsigned short>(port->GetValue()),
                           rig ? rig->GetSelection() + 1 : s.radio.rig};
             next.misc = {region->GetSelection() + 1, limit->GetValue(), cwOnly->GetValue(),
-                         adaptive->GetSelection() == 1, transitions && transitions->GetValue()};
+                         adaptive->GetSelection() == 1, transitions && transitions->GetValue(), s.misc.language};
             next.operatorInfo = {normalizeCall(utf8(call->GetValue())), utf8(name->GetValue().Trim().Trim(false)),
                                  utf8(qth->GetValue().Trim().Trim(false)), normalizeCall(utf8(grid->GetValue()))};
             if (!next.operatorInfo.callsign.empty() && !plausibleCall(next.operatorInfo.callsign)) {
@@ -844,7 +852,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
             apply(std::move(next));
             return;
         } catch (const std::exception& e) {
-            wxMessageBox(wxString::FromUTF8(e.what()), "Settings", wxOK | messageIcon(wxICON_WARNING), &dialog);
+            wxMessageBox(wxGetTranslation(wxString::FromUTF8(e.what())), _("Settings"), wxOK | messageIcon(wxICON_WARNING), &dialog);
         }
     }
 }

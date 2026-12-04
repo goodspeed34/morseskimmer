@@ -25,6 +25,11 @@ $files = [ordered]@{
     'THIRD-PARTY.md' = Join-Path $root 'THIRD-PARTY.md'
     'WINPTHREADS-COPYING' = (Resolve-Path -LiteralPath $WinpthreadsLicense).Path
 }
+$catalog = Join-Path $build 'locale\zh_CN\LC_MESSAGES\morseskimmer.mo'
+if (!(Test-Path -LiteralPath $catalog -PathType Leaf)) {
+    throw "Missing Simplified Chinese translation catalog: $catalog"
+}
+$files['locale/zh_CN/LC_MESSAGES/morseskimmer.mo'] = $catalog
 foreach ($path in $files.Values) {
     if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing $path" }
 }

@@ -1,6 +1,15 @@
 project('Morse Skimmer', 'c', 'cpp', version: '0.3.0-dev.2', license: 'GPL-3.0-or-later',
         meson_version: '>=0.63', default_options: ['cpp_std=c++17', 'warning_level=3'])
 
+python = find_program('python3')
+custom_target('morseskimmer-zh_CN-catalog',
+              input: 'po/zh_CN.po',
+              output: 'morseskimmer.mo',
+              command: [python, files('tools/compile_po.py'), '@INPUT@', '@OUTPUT@'],
+              build_by_default: true,
+              install: true,
+              install_dir: join_paths(get_option('datadir'), 'locale', 'zh_CN', 'LC_MESSAGES'))
+
 # The AppImage bundles no SVG decoder, so its message dialogs ask for no icon
 # rather than let GTK draw a broken-image placeholder. src/message_box.h holds
 # the choice; every other platform keeps the stock icon.

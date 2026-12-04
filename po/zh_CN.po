@@ -1,0 +1,1006 @@
+msgid ""
+msgstr "Content-Type: text/plain; charset=UTF-8\nLanguage: zh_CN\nPlural-Forms: nplurals=1; plural=0;\n"
+
+# Language menu
+msgid "System default"
+msgstr "跟随系统"
+
+msgid "English"
+msgstr "英语"
+
+msgid "Simplified Chinese"
+msgstr "简体中文"
+
+msgid "Follow the operating system language."
+msgstr "使用操作系统的语言设置。"
+
+msgid "Use the English interface."
+msgstr "使用英文界面。"
+
+msgid "Use the Simplified Chinese interface."
+msgstr "使用简体中文界面。"
+
+msgid "Language"
+msgstr "语言"
+
+msgid "Language saved. Restart Morse Skimmer to apply it."
+msgstr "语言设置已保存。请重新启动 Morse Skimmer 以应用更改。"
+
+# Main menus and toolbar
+msgid "&File"
+msgstr "文件(&F)"
+
+msgid "&View"
+msgstr "视图(&V)"
+
+msgid "&Commands"
+msgstr "命令(&C)"
+
+msgid "&Help"
+msgstr "帮助(&H)"
+
+msgid "&Start / Stop Receiver\tF2"
+msgstr "启动/停止接收机\tF2"
+
+msgid "Start or stop audio capture and CW decoding."
+msgstr "启动或停止音频采集和 CW 解码。"
+
+msgid "E&xit"
+msgstr "退出(&X)"
+
+msgid "Close Morse Skimmer."
+msgstr "关闭 Morse Skimmer。"
+
+msgid "&Bandmap"
+msgstr "波段图(&B)"
+
+msgid "Show or hide callsign labels beside the waterfall."
+msgstr "显示或隐藏瀑布图旁的呼号标签。"
+
+msgid "Band &Scope\tF3"
+msgstr "波段示波器(&S)\tF3"
+
+msgid "Show or hide the separate band scope window."
+msgstr "显示或隐藏独立的波段示波器窗口。"
+
+msgid "&Callsigns\tF4"
+msgstr "呼号(&C)\tF4"
+
+msgid "Show or hide the decoded callsign list."
+msgstr "显示或隐藏已解码的呼号列表。"
+
+msgid "&Waterfall Settings..."
+msgstr "瀑布图设置(&W)..."
+
+msgid "Adjust waterfall brightness, contrast, gamma, and palette."
+msgstr "调整瀑布图的亮度、对比度、伽马值和调色板。"
+
+msgid "&Settings..."
+msgstr "设置(&S)..."
+
+msgid "Configure receiver, audio, radio control, and decoding options."
+msgstr "配置接收机、音频、无线电控制和解码选项。"
+
+msgid "Always on &Top"
+msgstr "窗口置顶(&T)"
+
+msgid "Keep the main window above other windows."
+msgstr "使主窗口始终显示在其他窗口上方。"
+
+msgid "&Read Dial Frequency"
+msgstr "读取当前频率(&R)"
+
+msgid "Read the radio's current dial frequency."
+msgstr "读取电台当前的拨盘频率。"
+
+msgid "&Tune at...\tCtrl+F"
+msgstr "调谐到...(&T)\tCtrl+F"
+
+msgid "Enter a frequency in hertz and tune the radio."
+msgstr "输入以赫兹为单位的频率并调谐电台。"
+
+msgid "&Blind Mode"
+msgstr "盲解模式(&B)"
+
+msgid "Pause decoding while keeping the waterfall and scope active."
+msgstr "暂停解码，同时保持瀑布图和示波器运行。"
+
+msgid "Close &Transcript\tEscape"
+msgstr "关闭信号文本(&T)\tEscape"
+
+msgid "Close the selected signal transcript."
+msgstr "关闭所选信号的解码文本。"
+
+msgid "R&eset Decode Session"
+msgstr "重置解码会话(&E)"
+
+msgid "Clear decoded signals and restart signal detection."
+msgstr "清除已解码信号并重新开始信号检测。"
+
+msgid "&Data Folder"
+msgstr "数据文件夹(&D)"
+
+msgid "Open the folder containing callsign data files."
+msgstr "打开呼号数据文件所在的文件夹。"
+
+msgid "Email the &Author"
+msgstr "给作者发送邮件(&A)"
+
+msgid "Open an email to the Morse Skimmer author."
+msgstr "给 Morse Skimmer 作者发送邮件。"
+
+msgid "&Website"
+msgstr "项目网站(&W)"
+
+msgid "Open the Morse Skimmer project website."
+msgstr "打开 Morse Skimmer 项目网站。"
+
+msgid "Source &Code"
+msgstr "源代码(&C)"
+
+msgid "Open the Morse Skimmer source repository."
+msgstr "打开 Morse Skimmer 源代码仓库。"
+
+msgid "&Licenses"
+msgstr "许可证(&L)"
+
+msgid "View Morse Skimmer and third-party license texts."
+msgstr "查看 Morse Skimmer 和第三方组件的许可证文本。"
+
+msgid "&About Morse Skimmer"
+msgstr "关于 Morse Skimmer(&A)"
+
+msgid "Show the application version and project information."
+msgstr "显示应用版本和项目信息。"
+
+msgid "Receiver"
+msgstr "接收机"
+
+msgid "Scope"
+msgstr "示波器"
+
+msgid "Callsigns"
+msgstr "呼号"
+
+msgid "Blind"
+msgstr "盲解"
+
+msgid "Waterfall"
+msgstr "瀑布图"
+
+msgid "Settings"
+msgstr "设置"
+
+msgid "Tune"
+msgstr "调谐"
+
+msgid "Reset"
+msgstr "重置"
+
+msgid "Read dial"
+msgstr "读取频率"
+
+msgid "Center frequency"
+msgstr "中心频率"
+
+msgid "Connecting to TCI…"
+msgstr "正在连接 TCI…"
+
+msgid "Blind mode"
+msgstr "盲解模式"
+
+msgid "Receiving"
+msgstr "正在接收"
+
+msgid "Receiver stopped"
+msgstr "接收机已停止"
+
+msgid "Decoders %zu / %d"
+msgstr "解码器 %zu / %d"
+
+msgid "TCI AF"
+msgstr "TCI 音频"
+
+msgid "TCI IQ"
+msgstr "TCI I/Q"
+
+msgid "CAT off"
+msgstr "CAT 已关闭"
+
+msgid "Telnet users %zu"
+msgstr "Telnet 用户数：%zu"
+
+msgid "%.3f kHz"
+msgstr "%.3f kHz"
+
+# Main window and signal views
+msgid "Drag or scroll to pan through frequency. Click a signal or callsign label to open its transcript."
+msgstr "拖动或滚动以浏览频率。点击信号或呼号标签可打开其解码文本。"
+
+msgid "Shows the selected signal's frequency, speed, and decoder state."
+msgstr "显示所选信号的频率、速度和解码器状态。"
+
+msgid "Live decoded text for the selected signal. Focus this text to hold a readable snapshot."
+msgstr "所选信号的实时解码文本。聚焦此文本可暂停滚动并查看当前内容。"
+
+msgid "Shows whether the waterfall's frequency ruler displays audio pitch or receiver offset."
+msgstr "显示瀑布图频率刻度当前使用音频音调还是接收机频偏。"
+
+msgid "Bandmap"
+msgstr "波段图"
+
+msgid "Decoded callsign labels are aligned to their signal frequencies."
+msgstr "已解码的呼号标签按其信号频率排列。"
+
+msgid "Filter Labels"
+msgstr "筛选标签"
+
+msgid "Label Options"
+msgstr "标签选项"
+
+msgid "Delete All Labels"
+msgstr "删除所有标签"
+
+msgid "Verified Calls"
+msgstr "已验证呼号"
+
+msgid "Show calls that meet the selected validation level."
+msgstr "显示符合所选验证级别的呼号。"
+
+msgid "All Calls"
+msgstr "所有呼号"
+
+msgid "Show up to three recent distinct calls for each signal."
+msgstr "为每个信号最多显示三个最近出现的不同呼号。"
+
+msgid "Raw Text"
+msgstr "原始文本"
+
+msgid "Show recent decoded text without callsign filtering."
+msgstr "显示最近解码的文本，不进行呼号筛选。"
+
+msgid "Show 599"
+msgstr "显示 599"
+
+msgid "Show a report badge when a signal decodes 599."
+msgstr "信号解码出 599 时显示信号报告标记。"
+
+msgid "Waterfall  |  Audio Hz"
+msgstr "瀑布图  |  音频 Hz"
+
+msgid "Waterfall  |  Offset Hz"
+msgstr "瀑布图  |  频偏 Hz"
+
+msgid "Waterfall  |  RF kHz"
+msgstr "瀑布图  |  射频 kHz"
+
+msgid "Signal ended"
+msgstr "信号已结束"
+
+msgid "Paused"
+msgstr "已暂停"
+
+msgid "Decoding"
+msgstr "解码中"
+
+msgid "Locked · paused"
+msgstr "已锁定 · 已暂停"
+
+msgid "Locked · decoding"
+msgstr "已锁定 · 解码中"
+
+msgid "Acquiring"
+msgstr "正在捕获"
+
+msgid "Unknown"
+msgstr "未知"
+
+msgid "Transcript  |  %d Hz"
+msgstr "解码文本  |  %d Hz"
+
+msgid "  |  %d WPM"
+msgstr "  |  %d WPM"
+
+msgid "Band Scope"
+msgstr "波段示波器"
+
+msgid "A compact view of signal power across the receiver's frequency range."
+msgstr "以紧凑视图显示接收机频率范围内的信号强度。"
+
+msgid "Activate a row to select that signal and open its transcript."
+msgstr "激活某一行以选择该信号并打开其解码文本。"
+
+msgid "Band Scope shows the receiver spectrum; the marker identifies the selected signal."
+msgstr "波段示波器显示接收机频谱，标记指示当前选中的信号。"
+
+msgid "Activate a row to select the signal and show its live transcript."
+msgstr "激活某一行以选择该信号并显示其实时解码文本。"
+
+msgid "Frequency (Hz)"
+msgstr "频率 (Hz)"
+
+msgid "Callsigns"
+msgstr "呼号"
+
+# Waterfall and tuning dialogs
+msgid "Waterfall Settings"
+msgstr "瀑布图设置"
+
+msgid "Brightness"
+msgstr "亮度"
+
+msgid "Contrast"
+msgstr "对比度"
+
+msgid "Gamma"
+msgstr "伽马值"
+
+msgid "Adjust the overall brightness of waterfall signals."
+msgstr "调整瀑布图信号的整体亮度。"
+
+msgid "Adjust the difference between weak and strong waterfall signals."
+msgstr "调整瀑布图中弱信号和强信号之间的对比度。"
+
+msgid "Adjust the waterfall's gamma response for mid-level signal intensity."
+msgstr "调整瀑布图对中等强度信号的伽马响应。"
+
+msgid "Color palette"
+msgstr "彩色调色板"
+
+msgid "Use the color palette for signal intensity, or a monochrome waterfall."
+msgstr "使用彩色调色板显示信号强度，或切换为单色瀑布图。"
+
+msgid "Save the waterfall appearance settings."
+msgstr "保存瀑布图外观设置。"
+
+msgid "Discard appearance changes and close this dialog."
+msgstr "放弃外观更改并关闭此对话框。"
+
+msgid "Dial frequency (Hz)"
+msgstr "拨盘频率 (Hz)"
+
+msgid "Tune Receiver"
+msgstr "调谐接收机"
+
+msgid "Enter the target radio frequency in hertz, from 1 Hz to 100 GHz."
+msgstr "输入目标电台频率，单位为赫兹，范围为 1 Hz 至 100 GHz。"
+
+msgid "Send this frequency to the radio."
+msgstr "将此频率发送到电台。"
+
+msgid "Close without tuning the radio."
+msgstr "关闭而不调谐电台。"
+
+msgid "OmniRig will tune in simplex mode. Continue?"
+msgstr "OmniRig 将以单工模式调谐。是否继续？"
+
+msgid "Tune with OmniRig"
+msgstr "使用 OmniRig 调谐"
+
+msgid "Tuning receiver..."
+msgstr "正在调谐接收机..."
+
+msgid "Reading dial..."
+msgstr "正在读取拨盘频率..."
+
+msgid "Dial ready"
+msgstr "频率已就绪"
+
+msgid "Radio request failed"
+msgstr "电台请求失败"
+
+msgid "TCI receiver"
+msgstr "TCI 接收机"
+
+msgid "Audio input"
+msgstr "音频输入"
+
+msgid "CAT control"
+msgstr "CAT 控制"
+
+msgid "About Morse Skimmer"
+msgstr "关于 Morse Skimmer"
+
+msgid "Morse Skimmer %s\nCopyright © 2026 Gong BI1XJT <BI1XJT@rad1o.cn>\nGPL-3.0-or-later · CW decoding by libmorsedec"
+msgstr "Morse Skimmer %s\n版权所有 © 2026 Gong BI1XJT <BI1XJT@rad1o.cn>\nGPL-3.0-or-later · CW 解码由 libmorsedec 提供"
+
+# License viewer
+msgid "Licenses"
+msgstr "许可证"
+
+msgid "Read the license text for this component."
+msgstr "阅读此组件的许可证文本。"
+
+msgid "Third-party components"
+msgstr "第三方组件"
+
+msgid "Switch between the Morse Skimmer license and third-party licenses."
+msgstr "在 Morse Skimmer 许可证和第三方许可证之间切换。"
+
+msgid "Close the license viewer."
+msgstr "关闭许可证查看器。"
+
+# Settings tabs, sections, labels, and choices
+msgid "Radio"
+msgstr "无线电"
+
+msgid "Receiver"
+msgstr "接收机"
+
+msgid "3 kHz radio"
+msgstr "3 kHz 无线电"
+
+msgid "SDR I/Q (IF)"
+msgstr "SDR I/Q (中频)"
+
+msgid "TCI AF (SunSDR2 AF)"
+msgstr "TCI 音频 (SunSDR2 AF)"
+
+msgid "TCI IQ (SunSDR2 IQ)"
+msgstr "TCI I/Q (SunSDR2 IQ)"
+
+msgid "Mode"
+msgstr "模式"
+
+msgid "CW pitch (Hz)"
+msgstr "CW 音调 (Hz)"
+
+msgid "Filter bandwidth (Hz, 0 = full)"
+msgstr "滤波带宽 (Hz，0 = 全频段)"
+
+msgid "CW sideband"
+msgstr "CW 边带"
+
+msgid "Upper"
+msgstr "上边带"
+
+msgid "Lower"
+msgstr "下边带"
+
+msgid "I/Q center frequency (Hz)"
+msgstr "I/Q 中心频率 (Hz)"
+
+msgid "Use CAT dial frequency"
+msgstr "使用 CAT 拨盘频率"
+
+msgid "Leave the center frequency blank to follow the radio's CAT dial frequency."
+msgstr "将中心频率留空以跟随电台的 CAT 拨盘频率。"
+
+msgid "TCI host"
+msgstr "TCI 主机"
+
+msgid "TCI port"
+msgstr "TCI 端口"
+
+msgid "TCI receiver"
+msgstr "TCI 接收机"
+
+msgid "TCI sample rate"
+msgstr "TCI 采样率"
+
+msgid "%d Hz"
+msgstr "%d Hz"
+
+msgid "Select SDRRepeater.dll"
+msgstr "选择 SDRRepeater.dll"
+
+msgid "SDRRepeater.dll|SDRRepeater.dll"
+msgstr "SDRRepeater.dll|SDRRepeater.dll"
+
+msgid "Automatic"
+msgstr "自动"
+
+msgid "Auto-detect"
+msgstr "自动检测"
+
+msgid "Clear the custom DLL path and search the registered and default SDR Console folders."
+msgstr "清除自定义 DLL 路径，并在已注册位置和 SDR Console 默认文件夹中搜索。"
+
+msgid "Start the Data Repeater and tune the radio in SDR Console."
+msgstr "启动 Data Repeater，并在 SDR Console 中调谐电台。"
+
+msgid "Start the Data Repeater in SDR Console. To tune from Morse Skimmer, configure the CAT tab."
+msgstr "在 SDR Console 中启动 Data Repeater。如需从 Morse Skimmer 调谐，请配置 CAT 选项卡。"
+
+msgid "Audio"
+msgstr "音频"
+
+msgid "Audio source"
+msgstr "音频来源"
+
+msgid "Recording device"
+msgstr "录音设备"
+
+msgid "Desktop playback (loopback)"
+msgstr "桌面播放 (回环)"
+
+msgid "Desktop playback (unavailable)"
+msgstr "桌面播放 (不可用)"
+
+msgid "Application playback"
+msgstr "应用程序播放"
+
+msgid "Application playback (unavailable)"
+msgstr "应用程序播放 (不可用)"
+
+msgid "Capture from"
+msgstr "采集来源"
+
+msgid "Default recording device"
+msgstr "默认录音设备"
+
+msgid "Default playback device"
+msgstr "默认播放设备"
+
+msgid "Previously selected playback device (unavailable)"
+msgstr "先前选择的播放设备 (不可用)"
+
+msgid "Select a running application"
+msgstr "选择正在运行的应用程序"
+
+msgid "Input device"
+msgstr "输入设备"
+
+msgid "Playback device"
+msgstr "播放设备"
+
+msgid "Playback application"
+msgstr "播放应用程序"
+
+msgid "Sample rate"
+msgstr "采样率"
+
+msgid "Use mono audio for a 3 kHz radio, or stereo audio carrying I and Q for SDR I/Q (IF)."
+msgstr "3 kHz 无线电使用单声道音频；SDR I/Q (中频) 使用分别承载 I 和 Q 的立体声音频。"
+
+msgid "For silent playback, mute the speakers and leave the selected application unmuted in Volume Mixer."
+msgstr "如需静音播放，请将扬声器静音，并在音量混合器中保持所选应用程序未静音。"
+
+msgid "CAT"
+msgstr "CAT"
+
+msgid "Radio control"
+msgstr "无线电控制"
+
+msgid "None"
+msgstr "无"
+
+msgid "rigctld / Hamlib"
+msgstr "rigctld / Hamlib"
+
+msgid "FLrig"
+msgstr "FLrig"
+
+msgid "Control backend"
+msgstr "控制后端"
+
+msgid "Host"
+msgstr "主机"
+
+msgid "Port"
+msgstr "端口"
+
+msgid "OmniRig rig"
+msgstr "OmniRig 电台"
+
+msgid "Rig 1"
+msgstr "电台 1"
+
+msgid "Rig 2"
+msgstr "电台 2"
+
+msgid "SDRConsole V3 supplies the center frequency through Data Repeater."
+msgstr "SDRConsole V3 通过 Data Repeater 提供中心频率。"
+
+msgid "TCI supplies the dial frequency and tuning controls."
+msgstr "TCI 提供拨盘频率和调谐控制。"
+
+msgid "CAT controls the dial. Data Repeater supplies the I/Q center frequency."
+msgstr "CAT 控制拨盘频率。Data Repeater 提供 I/Q 中心频率。"
+
+msgid "TCI controls VFO A. TCI I/Q uses the DDS frequency as its center."
+msgstr "TCI 控制 VFO A。TCI I/Q 使用 DDS 频率作为中心频率。"
+
+msgid "Misc"
+msgstr "其他"
+
+msgid "Decoding"
+msgstr "解码"
+
+msgid "Decoder limit"
+msgstr "解码器数量限制"
+
+msgid "Fixed"
+msgstr "固定"
+
+msgid "Adaptive (CPU-based)"
+msgstr "自适应 (基于 CPU 负载)"
+
+msgid "Maximum decoders"
+msgstr "最大解码器数量"
+
+msgid "Decode only within the selected CW band plan"
+msgstr "仅在所选 CW 波段规划范围内解码"
+
+msgid "HF band plan"
+msgstr "HF 波段规划"
+
+msgid "IARU Region 1"
+msgstr "IARU 第 1 区"
+
+msgid "IARU Region 2"
+msgstr "IARU 第 2 区"
+
+msgid "IARU Region 3"
+msgstr "IARU 第 3 区"
+
+msgid "Windows"
+msgstr "Windows"
+
+msgid "Disable animations for Morse Skimmer windows"
+msgstr "禁用 Morse Skimmer 窗口动画"
+
+msgid "CW band filtering requires a known RF frequency. The waterfall continues while decoding is outside the selected CW segments."
+msgstr "CW 波段筛选需要已知的射频频率。解码范围超出所选 CW 频段时，瀑布图仍会继续显示。"
+
+msgid "Operator"
+msgstr "操作员"
+
+msgid "Station identity"
+msgstr "电台身份信息"
+
+msgid "Callsign"
+msgstr "呼号"
+
+msgid "First name"
+msgstr "名字"
+
+msgid "QTH"
+msgstr "QTH"
+
+msgid "Grid locator"
+msgstr "网格定位符"
+
+msgid "The Telnet greeting uses this identity. Enter a callsign to publish DX spots."
+msgstr "Telnet 欢迎语将使用此身份信息。输入呼号以发布 DX 信息。"
+
+msgid "Network"
+msgstr "网络"
+
+msgid "Telnet server"
+msgstr "Telnet 服务器"
+
+msgid "Enable Telnet server"
+msgstr "启用 Telnet 服务器"
+
+msgid "Listen address (IPv4)"
+msgstr "侦听地址 (IPv4)"
+
+msgid "Telnet port"
+msgstr "Telnet 端口"
+
+msgid "Require a password"
+msgstr "需要密码"
+
+msgid "Password"
+msgstr "密码"
+
+msgid "Send only CQ spots"
+msgstr "仅发送 CQ 信息"
+
+msgid "Enable SKIMMER commands"
+msgstr "启用 SKIMMER 命令"
+
+msgid "Restrict commands to one callsign"
+msgstr "将命令限制为一个呼号"
+
+msgid "Authorized callsign"
+msgstr "授权呼号"
+
+msgid "UDP spectrum"
+msgstr "UDP 频谱"
+
+msgid "Send spectrum data to N1MM Logger+"
+msgstr "向 N1MM Logger+ 发送频谱数据"
+
+msgid "Source name"
+msgstr "来源名称"
+
+msgid "Destination address (IPv4)"
+msgstr "目标地址 (IPv4)"
+
+msgid "Destination port"
+msgstr "目标端口"
+
+msgid "Calls"
+msgstr "呼号"
+
+msgid "Callsign validation"
+msgstr "呼号验证"
+
+msgid "Validation level"
+msgstr "验证级别"
+
+msgid "Minimal"
+msgstr "最低"
+
+msgid "Normal"
+msgstr "普通"
+
+msgid "Aggressive"
+msgstr "严格"
+
+msgid "Paranoid"
+msgstr "极严格"
+
+msgid "Choose a callsign database"
+msgstr "选择呼号数据库"
+
+msgid "Callsign lists (*.dta;*.scp;*.txt)|*.dta;*.scp;*.txt|All files|*.*"
+msgstr "呼号列表 (*.dta;*.scp;*.txt)|*.dta;*.scp;*.txt|所有文件|*.*"
+
+msgid "Custom callsign file"
+msgstr "自定义呼号文件"
+
+msgid "Super Check Partial"
+msgstr "Super Check Partial"
+
+msgid "Shows when the local Super Check Partial callsign list was last downloaded."
+msgstr "显示本地 Super Check Partial 呼号列表的上次下载时间。"
+
+msgid "Update"
+msgstr "更新"
+
+msgid "Download the latest Super Check Partial callsign list."
+msgstr "下载最新的 Super Check Partial 呼号列表。"
+
+msgid "Updated %s"
+msgstr "更新时间：%s"
+
+msgid "Not downloaded"
+msgstr "尚未下载"
+
+msgid "Downloading callsigns..."
+msgstr "正在下载呼号列表..."
+
+msgid "Callsign colors"
+msgstr "呼号颜色"
+
+msgid "Color by"
+msgstr "颜色依据"
+
+msgid "Validation confidence"
+msgstr "验证置信度"
+
+msgid "Logger status"
+msgstr "日志软件状态"
+
+msgid "Both callsign files are used for validation. Logger colors come from authorized SKIMMER/STATUS commands."
+msgstr "两个呼号文件都会用于验证。日志软件状态颜色来自已授权的 SKIMMER/STATUS 命令。"
+
+msgid "Save these settings and apply them."
+msgstr "保存并应用这些设置。"
+
+msgid "Close without saving changes."
+msgstr "关闭而不保存更改。"
+
+msgid "Configure %s in Settings."
+msgstr "在设置中配置%s。"
+
+# Settings tooltips
+msgid "Choose 3 kHz audio, SDR I/Q, ExpertSDR TCI, or SDR Console as the receiver source."
+msgstr "选择 3 kHz 音频、SDR I/Q、ExpertSDR TCI 或 SDR Console 作为接收机来源。"
+
+msgid "Set the expected CW audio pitch; this also positions the audio filter and RF labels."
+msgstr "设置预期的 CW 音频音调；此设置也会影响音频滤波器和射频标签的位置。"
+
+msgid "Limit audio decoding around the CW pitch. Use 0 to decode the full audio range."
+msgstr "限制 CW 音调附近的音频解码范围。设为 0 可解码整个音频范围。"
+
+msgid "Choose whether the CW signal is above or below the radio dial frequency."
+msgstr "选择 CW 信号位于电台拨盘频率的上方还是下方。"
+
+msgid "Set the RF center of an SDR I/Q stream, or leave blank to follow the CAT dial."
+msgstr "设置 SDR I/Q 数据流的射频中心频率；留空则跟随 CAT 拨盘频率。"
+
+msgid "Enter the ExpertSDR computer name or IP address running the TCI server."
+msgstr "输入运行 TCI 服务器的 ExpertSDR 计算机名称或 IP 地址。"
+
+msgid "Enter the TCI server TCP port configured in ExpertSDR."
+msgstr "输入 ExpertSDR 中配置的 TCI 服务器 TCP 端口。"
+
+msgid "Choose which ExpertSDR receiver supplies audio or I/Q data."
+msgstr "选择由哪个 ExpertSDR 接收机提供音频或 I/Q 数据。"
+
+msgid "Choose the stream sample rate configured for the selected receiver in ExpertSDR."
+msgstr "选择 ExpertSDR 中为所选接收机配置的数据流采样率。"
+
+msgid "Choose SDR Console's SDRRepeater.dll, or use automatic detection."
+msgstr "选择 SDR Console 的 SDRRepeater.dll，或使用自动检测。"
+
+msgid "Enter the computer name or IP address running SDR Console's Data Repeater."
+msgstr "输入运行 SDR Console Data Repeater 的计算机名称或 IP 地址。"
+
+msgid "Enter the TCP port configured for the SDR Console Data Repeater."
+msgstr "输入 SDR Console Data Repeater 配置的 TCP 端口。"
+
+msgid "Choose the local UDP port that receives I/Q and frequency updates."
+msgstr "选择用于接收 I/Q 数据和频率更新的本地 UDP 端口。"
+
+msgid "Choose a recording input, system playback loopback, or a running application's audio."
+msgstr "选择录音输入、系统播放回环，或正在运行的应用程序音频。"
+
+msgid "Select the mono audio input or stereo I/Q input to capture."
+msgstr "选择要采集的单声道音频输入或立体声 I/Q 输入。"
+
+msgid "Select the playback output to capture through loopback."
+msgstr "选择要通过回环采集的播放输出。"
+
+msgid "Select a running application whose audio should be captured."
+msgstr "选择要采集其音频的正在运行的应用程序。"
+
+msgid "Match the capture device's sample rate; I/Q mode needs enough bandwidth for both channels."
+msgstr "使采集设备的采样率保持一致；I/Q 模式需要足够带宽来容纳两个通道。"
+
+msgid "Select the radio control service. Choose None to disable CAT control."
+msgstr "选择无线电控制服务。选择“无”以禁用 CAT 控制。"
+
+msgid "Enter the computer name or IP address of the selected radio control service."
+msgstr "输入所选无线电控制服务所在计算机的名称或 IP 地址。"
+
+msgid "Enter the TCP port used by the selected radio control service."
+msgstr "输入所选无线电控制服务使用的 TCP 端口。"
+
+msgid "Choose which OmniRig instance is connected to the radio."
+msgstr "选择连接到电台的 OmniRig 实例。"
+
+msgid "Use a fixed decoder count or adjust the count based on CPU load."
+msgstr "使用固定的解码器数量，或根据 CPU 负载自动调整。"
+
+msgid "Set the maximum number of simultaneous CW decoders."
+msgstr "设置可同时运行的 CW 解码器最大数量。"
+
+msgid "Limit decoding to the selected region's CW segments when RF frequency is known."
+msgstr "已知射频频率时，仅在所选区域的 CW 频段范围内解码。"
+
+msgid "Choose the IARU regional CW segment plan used by the decoder filter."
+msgstr "选择解码器筛选器使用的 IARU 区域 CW 频段规划。"
+
+msgid "Turn off window transition animations in Windows."
+msgstr "关闭 Windows 中的窗口切换动画。"
+
+msgid "Enter the station callsign used to identify published DX spots."
+msgstr "输入用于标识已发布 DX 信息的电台呼号。"
+
+msgid "Enter the operator's first name for the Telnet greeting."
+msgstr "输入用于 Telnet 欢迎语的操作员名字。"
+
+msgid "Enter the station's location for the Telnet greeting."
+msgstr "输入用于 Telnet 欢迎语的电台位置。"
+
+msgid "Enter the station's Maidenhead locator for the Telnet greeting."
+msgstr "输入用于 Telnet 欢迎语的电台梅登海德网格定位符。"
+
+msgid "Start the optional Telnet DX cluster on the configured address and port."
+msgstr "在配置的地址和端口上启动可选的 Telnet DX 集群服务。"
+
+msgid "Choose the local IPv4 address where the Telnet server accepts connections."
+msgstr "选择 Telnet 服务器接受连接的本地 IPv4 地址。"
+
+msgid "Choose the TCP port used by the Telnet cluster."
+msgstr "选择 Telnet 集群服务使用的 TCP 端口。"
+
+msgid "Require Telnet clients to enter the password below when they connect."
+msgstr "要求 Telnet 客户端连接时输入下方的密码。"
+
+msgid "Set the password required for Telnet connections."
+msgstr "设置 Telnet 连接所需的密码。"
+
+msgid "Send only decoded spots marked as CQ calls to connected Telnet clients."
+msgstr "仅向已连接的 Telnet 客户端发送标记为 CQ 呼叫的已解码信息。"
+
+msgid "Allow authorized Telnet clients to control the receiver."
+msgstr "允许已授权的 Telnet 客户端控制接收机。"
+
+msgid "Accept SKIMMER commands only from the callsign entered below."
+msgstr "仅接受下方呼号发送的 SKIMMER 命令。"
+
+msgid "Enter the only callsign allowed to send SKIMMER commands."
+msgstr "输入唯一获准发送 SKIMMER 命令的呼号。"
+
+msgid "Enable UDP spectrum and receiver-information broadcasts."
+msgstr "启用 UDP 频谱和接收机信息广播。"
+
+msgid "Set the station name included in N1MM Logger+ spectrum messages."
+msgstr "设置 N1MM Logger+ 频谱消息中包含的电台名称。"
+
+msgid "Enter the IPv4 address of the N1MM Logger+ computer."
+msgstr "输入运行 N1MM Logger+ 的计算机 IPv4 地址。"
+
+msgid "Enter the UDP port where N1MM Logger+ listens for spectrum messages."
+msgstr "输入 N1MM Logger+ 接收频谱消息的 UDP 端口。"
+
+msgid "Choose how much evidence is required before a decoded callsign is shown as verified."
+msgstr "选择需要多少验证依据才将已解码呼号标记为已验证。"
+
+msgid "Choose an additional .dta, .scp, or plain-text callsign list."
+msgstr "选择其他 .dta、.scp 或纯文本呼号列表。"
+
+msgid "Color callsign labels by validation confidence or by logger status messages."
+msgstr "根据验证置信度或日志软件状态消息为呼号标签着色。"
+
+# Runtime validation and operation errors
+msgid "Could not initialize HTTPS."
+msgstr "无法初始化 HTTPS。"
+
+msgid "Could not connect to Super Check Partial."
+msgstr "无法连接到 Super Check Partial。"
+
+msgid "Could not download the Super Check Partial file."
+msgstr "无法下载 Super Check Partial 文件。"
+
+msgid "Super Check Partial returned an unsuccessful HTTP response."
+msgstr "Super Check Partial 返回了失败的 HTTP 响应。"
+
+msgid "The Super Check Partial download was interrupted."
+msgstr "Super Check Partial 下载已中断。"
+
+msgid "The downloaded file is too large."
+msgstr "下载的文件过大。"
+
+msgid "Could not save the downloaded callsign file."
+msgstr "无法保存下载的呼号文件。"
+
+msgid "The download did not contain a complete Super Check Partial list."
+msgstr "下载内容不包含完整的 Super Check Partial 列表。"
+
+msgid "Could not install the Super Check Partial file."
+msgstr "无法安装 Super Check Partial 文件。"
+
+msgid "Enter the ExpertSDR TCI server host."
+msgstr "请输入 ExpertSDR TCI 服务器主机。"
+
+msgid "Enter the SDR Console Data Repeater host."
+msgstr "请输入 SDR Console Data Repeater 主机。"
+
+msgid "Select a playback application on the Audio tab."
+msgstr "请在“音频”选项卡中选择播放应用程序。"
+
+msgid "Use a bandwidth of at least 200 Hz within the audio range, or 0 for full bandwidth."
+msgstr "请使用音频范围内至少 200 Hz 的带宽，或输入 0 使用全带宽。"
+
+msgid "Enter an I/Q center frequency in hertz, up to 100 GHz, or leave it empty."
+msgstr "请输入以赫兹为单位的 I/Q 中心频率 (最大 100 GHz)，或留空。"
+
+msgid "Enter the CAT server host."
+msgstr "请输入 CAT 服务器主机。"
+
+msgid "Enter a valid operator callsign or leave it empty."
+msgstr "请输入有效的操作员呼号，或留空。"
+
+msgid "Could not save settings."
+msgstr "无法保存设置。"
+
+msgid "Could not save waterfall settings."
+msgstr "无法保存瀑布图设置。"
+
+msgid "The selected recording device is unavailable."
+msgstr "所选录音设备不可用。"
+
+msgid "Invalid frequency."
+msgstr "频率无效。"
+
+msgid "Could not save the language preference."
+msgstr "无法保存语言偏好设置。"
+
+msgid "Enter a positive frequency in hertz, up to 100 GHz."
+msgstr "请输入正数频率 (单位为赫兹，最大 100 GHz)。"
+
+msgid "Could not open the default email application."
+msgstr "无法打开默认邮件应用程序。"
+
+msgid "Could not open the Morse Skimmer website."
+msgstr "无法打开 Morse Skimmer 项目网站。"
+
+msgid "Could not open the Morse Skimmer source code page."
+msgstr "无法打开 Morse Skimmer 源代码页面。"

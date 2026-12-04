@@ -35,6 +35,7 @@ struct CallsSettings {
 struct MiscSettings {
     int region = 1, maxDecoders = decoderCapacity;
     bool cwOnly = false, adaptive = true, disableAnimation = false;
+    std::string language = "system";
 };
 
 struct AppSettings {

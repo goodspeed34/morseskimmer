@@ -41,6 +41,10 @@ RUN rm -f /usr/lib/x86_64-linux-gnu/gtk-3.0/3.0.0/immodules/im-broadway.so \
       --desktop-file packaging/morseskimmer.desktop \
       --icon-file /tmp/morseskimmer.png
 
+# Bundle the Simplified Chinese gettext catalog beside the application data.
+RUN install -D build/locale/zh_CN/LC_MESSAGES/morseskimmer.mo \
+    AppDir/usr/share/locale/zh_CN/LC_MESSAGES/morseskimmer.mo
+
 # Four things the GTK plugin copies wholesale serve nothing here, and
 # linuxdeploy then pulls in their dependencies:
 #
@@ -81,7 +85,6 @@ RUN set -eux; \
     test -z "$(find AppDir -iname '*jack*.so*')"; \
     ldd -r AppDir/usr/bin/MorseSkimmer > /tmp/link-check; \
     ! grep -E 'not found|undefined symbol' /tmp/link-check
-
 # Pack the payload for the XZ-enabled Type 2 runtime.
 RUN set -eux; \
     version="$(meson introspect build --projectinfo | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"; \

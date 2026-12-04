@@ -67,6 +67,10 @@ build, extract that revision into `subprojects/libmorsedec` before setup.
 
 ## Use
 
+Choose **File → Language** to use the system language, English, or Simplified
+Chinese. Restart Morse Skimmer after changing the language. The release
+packages include the Simplified Chinese translation.
+
 1. Open **View → Settings** and select the receiver mode on **Radio** and the
    recording device on **Audio**.
    **3 kHz Radio** captures mono PCM and analyzes 100–3000 Hz audio tones.
