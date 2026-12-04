@@ -27,6 +27,22 @@
 namespace {
 constexpr std::size_t maxScpBytes = 16 * 1024 * 1024;
 
+std::int64_t testCatFrequency(const RadioSettings& radio) {
+#ifdef _WIN32
+    if (radio.backend == RadioBackend::N1mm) {
+        using namespace std::chrono_literals;
+        N1mmRadio listener(radio);
+        const auto deadline = std::chrono::steady_clock::now() + 12s;
+        do {
+            if (const auto hz = listener.poll(std::chrono::steady_clock::now())) return hz;
+            std::this_thread::sleep_for(50ms);
+        } while (std::chrono::steady_clock::now() < deadline);
+        throw std::runtime_error("No N1MM Radio broadcast with a receive frequency arrived. Check the listen port and radio number.");
+    }
+#endif
+    return radioFrequency(radio, 0);
+}
+
 #ifdef _WIN32
 struct HttpHandle {
     HINTERNET value = nullptr;
@@ -410,7 +426,8 @@ void setWindowTransitions(wxTopLevelWindow& window, bool disabled) {
 void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
                      const wxString& scpFile,
                      const std::function<void(AppSettings)>& apply,
-                     const std::function<void()>& callsUpdated) {
+                     const std::function<void()>& callsUpdated,
+                     const std::function<void(const RadioSettings&)>& prepareCatTest) {
     wxDialog dialog(&parent, wxID_ANY, _("Settings"), wxDefaultPosition, wxDefaultSize,
                     wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
     setWindowTransitions(dialog, s.misc.disableAnimation);
@@ -616,6 +633,17 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
     n1mmRadio = cat.choice("N1MM radio", {"Radio 1", "Radio 2"}, s.radio.n1mmRadio - 1);
     n1mmHint = cat.hint("In N1MM Logger+, enable Radio on the Broadcast Data tab and send it to this computer and port.");
 #endif
+    auto* testCat = new wxButton(cat.parent(), wxID_ANY, _("Test"));
+    testCat->SetToolTip(_("Read the dial frequency using these CAT settings."));
+    cat.group->Add(testCat, 0, wxALIGN_RIGHT | wxLEFT | wxRIGHT | wxBOTTOM, dialog.FromDIP(8));
+    const auto readCatSettings = [&] {
+        return RadioSettings{static_cast<RadioBackend>(backend->GetSelection()),
+                             host->GetValue().Trim().Trim(false).ToStdWstring(),
+                             static_cast<unsigned short>(port->GetValue()),
+                             rig ? rig->GetSelection() + 1 : s.radio.rig,
+                             n1mmPort ? static_cast<unsigned short>(n1mmPort->GetValue()) : s.radio.n1mmPort,
+                             n1mmRadio ? n1mmRadio->GetSelection() + 1 : s.radio.n1mmRadio};
+    };
     auto* consoleCatHint = sdrConsole ? cat.hint("CAT controls the dial. Data Repeater supplies the I/Q center frequency.") : nullptr;
     auto* tciCatHint = cat.hint("TCI controls VFO A. TCI I/Q uses the DDS frequency as its center.");
     const auto showCatBackend = [&] {
@@ -629,6 +657,8 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
         cat.showRow(rig, catEnabled && choice == RadioBackend::OmniRig);
         cat.showRow(n1mmPort, n1mm);
         cat.showRow(n1mmRadio, n1mm);
+        testCat->Show(catEnabled);
+        testCat->Enable(choice != RadioBackend::None);
         if (n1mmHint) n1mmHint->Show(n1mm);
         if (consoleCatHint) consoleCatHint->Show(currentMode() == ReceiverMode::SdrConsole);
         tciCatHint->Show(isTciMode(currentMode()));
@@ -638,6 +668,31 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
         if (backend->GetSelection() == 2 && port->GetValue() == 4532) port->SetValue(12345);
         if (backend->GetSelection() == 1 && port->GetValue() == 12345) port->SetValue(4532);
         showCatBackend();
+    });
+    testCat->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) {
+        const auto radio = readCatSettings();
+        const auto title = _("CAT test");
+        try {
+            if ((radio.backend == RadioBackend::Rigctld || radio.backend == RadioBackend::Flrig) && radio.host.empty()) {
+                host->SetFocus();
+                throw std::runtime_error("Enter the CAT server host.");
+            }
+            prepareCatTest(radio);
+            std::int64_t hz;
+            {
+                const auto description = radio.backend == RadioBackend::N1mm
+                    ? _("Waiting for N1MM Radio broadcasts") : _("Reading dial...");
+                wxProgressDialog progress(title, description, 100, &dialog, wxPD_APP_MODAL);
+                auto pending = std::async(std::launch::async, testCatFrequency, radio);
+                while (pending.wait_for(std::chrono::milliseconds(50)) != std::future_status::ready)
+                    progress.Pulse();
+                hz = pending.get();
+            }
+            wxMessageBox(wxString::Format(_("Receive frequency: %.3f kHz"), hz / 1000.0), title,
+                         wxOK | messageIcon(wxICON_INFORMATION), &dialog);
+        } catch (const std::exception& error) {
+            wxMessageBox(exceptionMessage(error), title, wxOK | messageIcon(wxICON_WARNING), &dialog);
+        }
     });
     const auto showReceiverMode = [&] {
         const auto selected = currentMode();
@@ -903,16 +958,13 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
                 throw std::runtime_error("Enter an I/Q center frequency in hertz, up to 100 GHz, or leave it empty.");
             }
             next.centerHz = frequency;
-            const auto choice = static_cast<RadioBackend>(backend->GetSelection());
-            const auto hostname = host->GetValue().Trim().Trim(false);
-            if (!isTciMode(next.mode) && (choice == RadioBackend::Rigctld || choice == RadioBackend::Flrig) && hostname.empty()) {
+            next.radio = readCatSettings();
+            if (!isTciMode(next.mode) &&
+                (next.radio.backend == RadioBackend::Rigctld || next.radio.backend == RadioBackend::Flrig) &&
+                next.radio.host.empty()) {
                 book->SetSelection(2);
                 throw std::runtime_error("Enter the CAT server host.");
             }
-            next.radio = {choice, hostname.ToStdWstring(), static_cast<unsigned short>(port->GetValue()),
-                          rig ? rig->GetSelection() + 1 : s.radio.rig,
-                          n1mmPort ? static_cast<unsigned short>(n1mmPort->GetValue()) : s.radio.n1mmPort,
-                          n1mmRadio ? n1mmRadio->GetSelection() + 1 : s.radio.n1mmRadio};
             next.misc = {region->GetSelection() + 1, limit->GetValue(), cwOnly->GetValue(),
                          adaptive->GetSelection() == 1, transitions && transitions->GetValue(), s.misc.language};
             next.operatorInfo = {normalizeCall(utf8(call->GetValue())), utf8(name->GetValue().Trim().Trim(false)),

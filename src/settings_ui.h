@@ -14,5 +14,6 @@ void writeAppSettings(wxConfigBase& config, const AppSettings& settings);
 void showAppSettings(wxTopLevelWindow& parent, const AppSettings& settings,
                      const wxString& scpFile,
                      const std::function<void(AppSettings)>& apply,
-                     const std::function<void()>& callsUpdated);
+                     const std::function<void()>& callsUpdated,
+                     const std::function<void(const RadioSettings&)>& prepareCatTest);
 void setWindowTransitions(wxTopLevelWindow& window, bool disabled);

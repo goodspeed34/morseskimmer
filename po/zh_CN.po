@@ -514,6 +514,21 @@ msgstr "音频输入"
 msgid "CAT control"
 msgstr "CAT 控制"
 
+msgid "Test"
+msgstr "测试"
+
+msgid "CAT test"
+msgstr "CAT 测试"
+
+msgid "Read the dial frequency using these CAT settings."
+msgstr "使用当前 CAT 设置读取电台频率。"
+
+msgid "Receive frequency: %.3f kHz"
+msgstr "接收频率：%.3f kHz"
+
+msgid "No N1MM Radio broadcast with a receive frequency arrived. Check the listen port and radio number."
+msgstr "未收到包含接收频率的 N1MM 电台广播。请检查监听端口和电台编号。"
+
 msgid "About Morse Skimmer"
 msgstr "关于 Morse Skimmer"
 

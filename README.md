@@ -165,7 +165,8 @@ packages include the Simplified Chinese translation.
    badge. The red cross clears labels and restarts signal detection while
    keeping the waterfall and the open transcript available.
 3. To control a radio, select a backend on the **CAT** tab and configure it as
-   below. Click **Read dial** to read the dial or press **Ctrl+F** to enter a
+   below. Use **Test** on that tab to read the frequency with the current
+   settings before saving them. Click **Read dial** to read the dial or press **Ctrl+F** to enter a
    frequency in hertz. When a 3 kHz radio is receiving with a network output
    or CW-only decoding enabled, the app also polls CAT for the dial frequency.
    On **Radio**, set the sideband and enter the audio tone produced by a

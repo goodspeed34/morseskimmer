@@ -1801,6 +1801,16 @@ private:
         }, [this] {
             masterCalls_ = readMasterCalls(settings_.calls);
             updateChannels(receiver_.channels());
+        }, [this](const RadioSettings& radio) {
+#ifdef _WIN32
+            // Let the test be the sole Morse Skimmer listener on this port.
+            if (radio.backend == RadioBackend::N1mm && radio.n1mmPort == settings_.radio.n1mmPort) {
+                n1mmRadio_.reset();
+                nextN1mmRead_ = {};
+            }
+#else
+            (void)radio;
+#endif
         });
     }
 
