@@ -178,6 +178,7 @@ packages include the Simplified Chinese translation.
 Use **View → Spectrogram**, **View → Bandmap**, and **View → Transcript**
 to choose the panes you want. Hide the spectrogram and bandmap to give the
 transcript the full main content area.
+Use **View → Toolbar** to show or hide the main toolbar.
 
 To follow a frequency through a CW exchange, open a signal transcript and click
 **Pin frequency**, or Shift-click the desired frequency in the waterfall.

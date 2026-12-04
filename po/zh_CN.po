@@ -72,6 +72,12 @@ msgstr "解码文本(&T)"
 msgid "Show or hide the transcript pane."
 msgstr "显示或隐藏解码文本窗格。"
 
+msgid "Too&lbar"
+msgstr "工具栏(&L)"
+
+msgid "Show or hide the main toolbar."
+msgstr "显示或隐藏主工具栏。"
+
 msgid "Band &Scope\tF3"
 msgstr "波段示波器(&S)\tF3"
 

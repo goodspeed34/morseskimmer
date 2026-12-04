@@ -137,7 +137,8 @@ void importLegacyFile(const wxString& source, const wxString& destination) {
 
 enum Action {
     Capture = wxID_HIGHEST + 1, Scope, Calls, Blind, Waterfall, Setup, ReadDial, Tune,
-    Clear, Collapse, Bandmap, Spectrogram, TranscriptView, AlwaysOnTop, DataFolder, EmailAuthor, Website, SourceCode, Licenses,
+    Clear, Collapse, Bandmap, Spectrogram, TranscriptView, ToggleToolbar, AlwaysOnTop,
+    DataFolder, EmailAuthor, Website, SourceCode, Licenses,
     FilterLabels, LabelMenu, DeleteLabels, VerifiedLabels, AllLabels, RawLabels, Show599,
     LanguageSystem, LanguageEnglish, LanguageChinese
 };
@@ -597,6 +598,7 @@ private:
         view->AppendCheckItem(Bandmap, _("&Bandmap"), _("Show or hide callsign labels beside the waterfall."));
         view->AppendCheckItem(Spectrogram, _("S&pectrogram"), _("Show or hide the spectrogram."));
         view->AppendCheckItem(TranscriptView, _("&Transcript"), _("Show or hide the transcript pane."));
+        view->AppendCheckItem(ToggleToolbar, _("Too&lbar"), _("Show or hide the main toolbar."));
         view->AppendCheckItem(Scope, _("Band &Scope\tF3"), _("Show or hide the separate band scope window."));
         view->AppendCheckItem(Calls, _("&Callsigns\tF4"), _("Show or hide the decoded callsign list."));
         view->AppendSeparator();
@@ -733,7 +735,8 @@ private:
         for (const auto& item : {std::pair{Capture, capturing()}, std::pair{Scope, visible(scope_)},
                                  std::pair{Calls, visible(calls_)}, std::pair{Blind, blind_},
                                  std::pair{Bandmap, showBandmap_}, std::pair{Spectrogram, showSpectrogram_},
-                                 std::pair{TranscriptView, showTranscript_}, std::pair{AlwaysOnTop, onTop_}})
+                                 std::pair{TranscriptView, showTranscript_}, std::pair{ToggleToolbar, toolbar_->IsShown()},
+                                 std::pair{AlwaysOnTop, onTop_}})
             GetMenuBar()->Check(item.first, item.second);
         GetMenuBar()->Enable(TranscriptView, showBandmap_ || showSpectrogram_);
         GetMenuBar()->Check(LanguageSystem, settings_.misc.language == "system");
@@ -1930,6 +1933,10 @@ private:
             case TranscriptView:
                 showTranscript_ = !showTranscript_;
                 updatePaneVisibility();
+                break;
+            case ToggleToolbar:
+                toolbar_->Show(!toolbar_->IsShown());
+                SendSizeEvent();
                 break;
             case AlwaysOnTop:
                 onTop_ = !onTop_;
