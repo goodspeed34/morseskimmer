@@ -2,7 +2,7 @@
 
 Morse Skimmer is an open-source desktop CW receiver and skimmer. It
 decodes multiple CW signals from 3 kHz receiver audio or SDR I/Q (IF) with
-[libmorsedec v0.3.2](https://github.com/goodspeed34/libmorsedec/tree/v0.3.2).
+[libmorsedec v0.3.2 with decoder admission and I/Q retuning updates](https://github.com/goodspeed34/libmorsedec/tree/862645c825f3327eb3a19f5822f247d9659f70d9).
 Its wxWidgets desktop interface includes an OpenGL waterfall on `wxGLCanvas`,
 a separate band scope, a callsign view, and a selected-channel transcript.
 
@@ -129,7 +129,9 @@ packages include the Simplified Chinese translation.
    For CW, match the pitch and sideband to ExpertSDR. TCI reports the dial
    frequency and modulation for RF mapping.
    **TCI IQ (SunSDR2 IQ)** uses the actual I/Q sample rate and DDS center
-   reported by ExpertSDR. The Tune command controls VFO A in both modes.
+   reported by ExpertSDR. When the I/Q center moves at the same sample rate,
+   signals still in the decode range keep their decoders, pins, and text.
+   The Tune command controls VFO A in both modes.
    Enable the TCI server in ExpertSDR and set the host, port, RX1 or RX2, and
    sample rate on **Radio**. The default endpoint is `127.0.0.1:40001`. Start
    the selected receiver in ExpertSDR before starting capture in Morse Skimmer.

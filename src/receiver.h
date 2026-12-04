@@ -125,7 +125,7 @@ public:
     CaptureSpectrum spectrumInfo() { return playback_ ? playback_->spectrumInfo() : CaptureSpectrum{}; }
     ReceiverBand band() const { return receiverBand(mode_, sampleRate_); }
     void updateCaptureSpectrum(CaptureSpectrum info);
-    bool configureDecoder(DecodeRange range, int capacity);
+    bool configureDecoder(DecodeRange range, int capacity, std::int64_t shiftHz = 0);
     void stop();
     void reset();
     void resetDecoders();
@@ -162,6 +162,7 @@ private:
     std::size_t historyCount_ = 0;
     std::vector<Spectrum> frames_;
     bool decoding_ = true;
+    void clearSpectrum();
     void configureSpectrum(int sampleRate);
     void analyze(const std::int16_t* samples, std::size_t frames, std::size_t channels);
 };

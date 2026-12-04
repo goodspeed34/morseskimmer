@@ -1,6 +1,6 @@
 # Third-party components
 
-- [libmorsedec v0.3.2](https://github.com/goodspeed34/libmorsedec/tree/c021674a4a6804e0aa8c3d55ca031375630db808)
+- [libmorsedec v0.3.2 with decoder admission and I/Q retuning updates](https://github.com/goodspeed34/libmorsedec/tree/862645c825f3327eb3a19f5822f247d9659f70d9)
   is linked statically under GPL-3.0-or-later. libmorsedec incorporates MIT-licensed
   SIMDe headers. The pinned source tree contains both notices.
 - [FFTW](https://www.fftw.org/) is used for single-precision FFTs under

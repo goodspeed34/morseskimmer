@@ -1690,12 +1690,17 @@ private:
         return spectrum;
     }
 
-    void applyDecodeRange(bool rfChanged = false) {
+    void applyDecodeRange(std::optional<std::int64_t> previousOrigin = {}, bool directionChanged = false) {
         if (!receiver_.running()) return;
-        const bool rebuilt = receiver_.configureDecoder(decoderRange(), decoderLimit(settings_.misc));
-        if (rfChanged && !rebuilt) receiver_.resetDecoders();
-        if (rebuilt || rfChanged) {
-            updateChannels({});
+        const auto origin = rfOrigin();
+        const bool rfChanged = directionChanged || (previousOrigin && *previousOrigin != origin);
+        const auto shift = !directionChanged && previousOrigin && *previousOrigin && origin
+                           && !isAudioMode(settings_.mode) ? *previousOrigin - origin : 0;
+        const bool changed = receiver_.configureDecoder(decoderRange(), decoderLimit(settings_.misc), shift);
+        if (rfChanged && !changed) receiver_.reset();
+        if (changed || rfChanged) {
+            if (shift) display_.clear();
+            updateChannels(receiver_.channels());
             chart_->refreshOverlay();
         }
     }
@@ -1775,7 +1780,7 @@ private:
                     viewInitialized_ = false;
                 }
                 if (restart) start();
-                else applyDecodeRange(previousOrigin != rfOrigin() || previousDirection != rfDirection());
+                else applyDecodeRange(previousOrigin, previousDirection != rfDirection());
                 updateChannels(receiver_.channels());
             } catch (const std::exception& error) {
                 stop();
@@ -2012,7 +2017,7 @@ private:
                 const auto previous = settings_.centerHz;
                 const auto previousOrigin = rfOrigin();
                 settings_.centerHz = hz;
-                try { applyDecodeRange(previousOrigin != rfOrigin()); }
+                try { applyDecodeRange(previousOrigin); }
                 catch (...) { settings_.centerHz = previous; throw; }
                 updateChannels(receiver_.channels());
                 return {};
@@ -2198,11 +2203,11 @@ private:
             if (settings_.mode == ReceiverMode::SdrConsole && receiver_.running()) {
                 const auto info = receiver_.spectrumInfo();
                 if (info != consoleSpectrum_) {
+                    const auto previousOrigin = rfOrigin();
                     consoleSpectrum_ = info;
                     receiver_.updateCaptureSpectrum(info);
                     display_.clear();
-                    applyDecodeRange();
-                    updateChannels({});
+                    applyDecodeRange(previousOrigin);
                     chart_->refreshOverlay();
                     status();
                 }
@@ -2214,18 +2219,21 @@ private:
             if (auto* tci = receiver_.tci()) {
                 tci->service();
                 if (tciRevision_ != tci->tuningRevision()) {
+                    const auto previousOrigin = rfOrigin();
                     tciRevision_ = tci->tuningRevision();
                     streamCenterHz_ = tci->centerFrequency();
+                    display_.clear();
                     if (settings_.mode == ReceiverMode::TciIq) {
                         const int rate = tci->sampleRate();
                         receiver_.updateCaptureSpectrum({streamCenterHz_, rate});
+                        applyDecodeRange(previousOrigin);
                     } else {
                         receiver_.reset();
+                        applyDecodeRange();
+                        updateChannels(receiver_.channels());
                     }
-                    display_.clear();
-                    applyDecodeRange();
-                    updateChannels({});
                     chart_->refreshOverlay();
+                    status();
                 }
                 if (tciDial_ != tci->dialFrequency()) {
                     tciDial_ = tci->dialFrequency();
@@ -2262,14 +2270,14 @@ private:
                 if (pendingRadioGeneration_ == radioGeneration_) {
                     catDial_ = updated;
                     dialReadFailed_ = false;
-                    if (previousOrigin != rfOrigin()) applyDecodeRange(true);
+                    if (previousOrigin != rfOrigin()) applyDecodeRange(previousOrigin);
                     if (!automaticRead_) message_ = _("Dial ready");
                 }
             } catch (const std::exception& error) {
                 if (pendingRadioGeneration_ == radioGeneration_) {
                     dialReadFailed_ = true;
                     if (previousOrigin != rfOrigin()) {
-                        try { applyDecodeRange(true); }
+                        try { applyDecodeRange(previousOrigin); }
                         catch (const std::exception&) { receiver_.stop(); updateChannels({}); }
                     }
                     if (!quietRadioRequest_)

@@ -23,6 +23,7 @@ using tcp = net::ip::tcp;
 using namespace std::chrono_literals;
 
 constexpr int initialDial = 14030000, initialDds = 14031000, inBandDial = 14032000;
+constexpr int shiftedDial = 14035127, shiftedDds = initialDds + 3127;
 constexpr int nextDial = 7020000, nextDds = 7021000;
 constexpr int wideRate = 250000, nextRate = 192000, wideTone = -75000;
 
@@ -42,6 +43,7 @@ public:
         io.restart();
         stopped = mono = formatSet = gotSpot = false;
         rate = 0;
+        toneOffset = 0;
         phase = 0;
         socket = std::make_unique<ws::stream<tcp::socket>>(listener.accept());
         socket->accept();
@@ -89,6 +91,10 @@ private:
                 if (scripted && iq && dial == nextDial) {
                     send("DDS:" + args.substr(0, 1) + "," + std::to_string(nextDds) + ";");
                     rate = nextRate;
+                    toneOffset = 0;
+                } else if (scripted && iq && dial == shiftedDial) {
+                    send("DDS:" + args.substr(0, 1) + "," + std::to_string(shiftedDds) + ";");
+                    toneOffset = initialDds - shiftedDds;
                 }
             } else {
                 send("VFO:" + args + "," + std::to_string(dial) + ";");
@@ -169,7 +175,7 @@ private:
         write(24, type, 4);
         write(28, legacy ? 0 : channels, 4);
         if (!truncated) {
-            const auto step = 6.283185307179586 * (iq ? (scripted ? wideTone : -1800) : 700) / rate;
+            const auto step = 6.283185307179586 * (iq ? (scripted ? wideTone + toneOffset : -1800) : 700) / rate;
             for (int i = 0; i < frames; ++i) {
                 const auto angle = initialPhase + i * step;
                 for (int ch = 0; ch < channels; ++ch) {
@@ -194,7 +200,7 @@ private:
     net::steady_timer timer{io};
     std::unique_ptr<ws::stream<tcp::socket>> socket;
     beast::flat_buffer incoming;
-    int rate = 0, receiver = 0, dial = initialDial;
+    int rate = 0, receiver = 0, dial = initialDial, toneOffset = 0;
     double phase = 0;
     bool iq = false, mono = false, formatSet = false, stopped = false, gotSpot = false;
 };
@@ -281,6 +287,30 @@ void testCapture(bool iq) {
         }, "In-band tuning did not move the VFO.");
         require(tci->centerFrequency() == initialDds && tci->tuningRevision() == revision,
                 "Moving the VFO changed the I/Q center or reset the stream.");
+
+        const auto carrierId = receiver->pinDecoder(wideTone);
+        const auto beforeShift = receiver->decoderGeneration();
+        require(carrierId != 0, "Could not pin the carrier before the DDS shift.");
+        tci->requestFrequency(shiftedDial);
+        waitFor([&] {
+            tci->service();
+            return tci->centerFrequency() == shiftedDds && tci->tuningRevision() != revision;
+        }, "DDS did not shift within the I/Q band.");
+        require(tci->sampleRate() == rate, "DDS shift unexpectedly changed the sample rate.");
+        receiver->updateCaptureSpectrum({shiftedDds, rate});
+        receiver->configureDecoder({{band.low, band.high}}, decoderCapacity, initialDds - shiftedDds);
+        require(receiver->decoderGeneration() == beforeShift, "DDS shift reset the decoder generation.");
+        const int shiftedTone = wideTone + initialDds - shiftedDds;
+        waitFor([&] {
+            tci->service();
+            return receiver->poll() && !receiver->spectrumFrames().empty();
+        }, "No spectrum after the DDS shift.");
+        verifySpectrum(rate, shiftedTone);
+        const auto channels = receiver->channels();
+        require(std::any_of(channels.begin(), channels.end(), [&](const Channel& channel) {
+            return channel.id == carrierId && std::abs(channel.hz - shiftedTone) < 20 &&
+                   (channel.state == MORSEDEC_STATE_LOCKED_PAUSE || channel.state == MORSEDEC_STATE_LOCKED_DECODING);
+        }), "DDS shift did not preserve the pinned carrier at the same RF frequency.");
     }
     const auto revision = tci->tuningRevision();
     tci->requestFrequency(nextDial);

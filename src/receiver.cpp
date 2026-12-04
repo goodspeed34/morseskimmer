@@ -49,6 +49,10 @@ void Receiver::setInputGainDb(int db) {
 
 void Receiver::reset() {
     resetDecoders();
+    clearSpectrum();
+}
+
+void Receiver::clearSpectrum() {
     spectrum_.fill(0);
     inputLevel_ = {};
     historyCount_ = 0;
@@ -78,8 +82,12 @@ void Receiver::unpinDecoder() {
     if (decoder_) md_unpin_frequency(decoder_);
 }
 
-bool Receiver::configureDecoder(DecodeRange range, int capacity) {
-    if (range == range_ && capacity == capacity_) return false;
+bool Receiver::configureDecoder(DecodeRange range, int capacity, std::int64_t shiftHz) {
+    const bool canShift = shiftHz && !isAudioMode(mode_) && range && range_ &&
+                          decoder_ && capacity == capacity_ &&
+                          range_->first + shiftHz < range->second &&
+                          range_->second + shiftHz > range->first;
+    if (!canShift && range == range_ && capacity == capacity_) return false;
     morsedec_decoder_t* replacement = nullptr;
     if (range) {
         morsedec_config config;
@@ -94,6 +102,13 @@ bool Receiver::configureDecoder(DecodeRange range, int capacity) {
         config.min_frequency = std::max(lowest, range->first - guard);
         config.max_frequency = std::min(sampleRate_ / 2.0f, range->second + guard);
         config.max_channels = capacity;
+        if (canShift) {
+            if (!md_retune_iq(decoder_, static_cast<double>(shiftHz), config.min_frequency, config.max_frequency))
+                throw std::runtime_error("Could not shift libmorsedec to the new I/Q center.");
+            range_ = range;
+            clearSpectrum();
+            return true;
+        }
         replacement = isAudioMode(mode_) ? md_new(&config) : md_new_iq(&config);
         if (!replacement) throw std::runtime_error("Could not initialize libmorsedec for the selected decoder range.");
     }
@@ -141,7 +156,7 @@ void Receiver::updateCaptureSpectrum(CaptureSpectrum info) {
         configureDecoder({}, capacity_);
         configureSpectrum(info.sampleRate);
     }
-    reset();
+    clearSpectrum();
 }
 
 void Receiver::start(int device, ReceiverMode mode, DecodeRange range, int capacity,

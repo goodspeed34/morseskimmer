@@ -1,5 +1,5 @@
 [wrap-git]
 directory = libmorsedec
 url = https://github.com/goodspeed34/libmorsedec.git
-revision = c021674a4a6804e0aa8c3d55ca031375630db808
+revision = 862645c825f3327eb3a19f5822f247d9659f70d9
 depth = 1
