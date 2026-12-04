@@ -385,9 +385,6 @@ msgstr "当信号仍在解码时，激活该行可打开其实时解码文本。
 msgid "Callsigns window"
 msgstr "呼号窗口"
 
-msgid "Transcript"
-msgstr "解码文本"
-
 msgid "Follow VFO"
 msgstr "跟随 VFO"
 

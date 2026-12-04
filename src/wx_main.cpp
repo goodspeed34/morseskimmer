@@ -554,9 +554,10 @@ public:
 
         transcriptPane_ = new wxPanel(body);
         auto* transcriptLayout = new wxBoxSizer(wxVERTICAL);
-        auto* transcriptHeading = new wxStaticText(transcriptPane_, wxID_ANY, _("Transcript"));
         auto* transcriptHeader = new wxBoxSizer(wxHORIZONTAL);
-        transcriptHeader->Add(transcriptHeading, 1, wxALIGN_CENTER_VERTICAL);
+        transcriptDetails_ = new wxStaticText(transcriptPane_, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
+                                              wxST_ELLIPSIZE_END);
+        transcriptHeader->Add(transcriptDetails_, 1, wxALIGN_CENTER_VERTICAL);
         pinButton_ = new wxButton(transcriptPane_, wxID_ANY, _("Pin frequency"));
         pinButton_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
             if (frequencyPin_) clearFrequencyPin();
@@ -572,8 +573,6 @@ public:
         transcriptQsyButton_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { qsy(transcriptFrequency(), this); });
         transcriptHeader->Add(transcriptQsyButton_, 0, wxLEFT, 6);
         transcriptLayout->Add(transcriptHeader, 0, wxEXPAND | wxBOTTOM, 4);
-        transcriptDetails_ = new wxStaticText(transcriptPane_, wxID_ANY, "");
-        transcriptLayout->Add(transcriptDetails_, 0, wxEXPAND | wxBOTTOM, 4);
         transcriptText_ = new wxTextCtrl(transcriptPane_, wxID_ANY, {}, wxDefaultPosition, wxDefaultSize,
                                         wxTE_MULTILINE | wxTE_READONLY | wxTE_RICH2);
         transcriptText_->SetFont(wxFontInfo(11).Family(wxFONTFAMILY_TELETYPE));
@@ -1299,7 +1298,10 @@ private:
         if (rfHz) frequency = wxString::Format(_("%.3f kHz"), rfHz / 1000.0);
         const auto speed = wpm > 0 ? wxString::Format(_("%d WPM"), wpm) : missing;
         const auto details = wxString::Format(_("Frequency: %s  |  Speed: %s  |  Status: %s"), frequency, speed, state);
-        if (details != transcriptDetails_->GetLabel()) transcriptDetails_->SetLabel(details);
+        if (details != transcriptDetails_->GetLabel()) {
+            transcriptDetails_->SetLabel(details);
+            transcriptDetails_->SetToolTip(details);
+        }
         if (!force && wxWindow::FindFocus() == transcriptText_) return;
         Channel pinnedOutput{};
         if (frequencyPin_) {
