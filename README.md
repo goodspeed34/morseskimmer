@@ -96,7 +96,9 @@ meson test -C build --print-errorlogs
 
 Meson downloads libmorsedec at the commit pinned in
 [`subprojects/libmorsedec.wrap`](subprojects/libmorsedec.wrap). For an offline
-build, extract that revision into `subprojects/libmorsedec` before setup.
+build, extract that revision into `subprojects/libmorsedec` before setup. Meson
+then builds from that copy and never refreshes it, so delete and re-extract it
+whenever the wrap revision changes.
 
 ## Use
 

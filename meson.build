@@ -21,6 +21,18 @@ cpp = meson.get_compiler('cpp')
 windows = host_machine.system() == 'windows'
 decoder = subproject('libmorsedec',
                      default_options: ['tools=disabled', 'parallel=disabled', 'default_library=static'])
+morsedec_dep = decoder.get_variable('morsedec_dep')
+# Meson builds from a libmorsedec already sitting in subprojects/ and never
+# refreshes it, so an offline copy made before a wrap revision bump outlives
+# `git pull` and then fails in the middle of the compile with an undeclared
+# identifier. Check for the symbol the current pin added, while the failure can
+# still name its own fix.
+morsedec_include = meson.current_source_dir() / 'subprojects' / 'libmorsedec' / 'include'
+if not cpp.has_header_symbol('morsedec.h', 'md_retune_iq', args: ['-I' + morsedec_include])
+  error('The libmorsedec in subprojects/ does not declare md_retune_iq(), so it is\n' +
+        'older than the revision pinned in subprojects/libmorsedec.wrap. Delete\n' +
+        'subprojects/libmorsedec and configure again so Meson fetches that revision.')
+endif
 version = configuration_data()
 version.set('PROJECT_VERSION', meson.project_version())
 parts = meson.project_version().split('-')[0].split('.')
@@ -37,7 +49,7 @@ sources = files('src/wx_main.cpp', 'src/cairo_display.cpp', 'src/gl_waterfall.cp
                 'src/settings.cpp', 'src/settings_ui.cpp', 'src/network.cpp', 'src/sdr_console.cpp')
 receiver_sources = files('src/receiver.cpp', 'src/bandmap_labels.cpp', 'src/desktop_audio.cpp', 'src/tci.cpp')
 boost = dependency('boost', version: '>=1.74')
-deps = [decoder.get_variable('morsedec_dep'), cairo, audio, dependency('threads'), boost]
+deps = [morsedec_dep, cairo, audio, dependency('threads'), boost]
 args = []
 link_args = []
 subsystem = 'console'
@@ -96,7 +108,7 @@ executable('MorseSkimmer', sources, link_with: receiver_lib, include_directories
            win_subsystem: subsystem, install: true)
 
 bandmap_test = executable('test-bandmap', 'tests/bandmap.cpp', 'src/cairo_display.cpp', 'src/bandmap_labels.cpp',
-                          dependencies: [cairo, audio, decoder.get_variable('morsedec_dep')],
+                          dependencies: [cairo, audio, morsedec_dep],
                           cpp_args: windows ? ['-DCAIRO_WIN32_STATIC_BUILD', '-DNOMINMAX'] : [],
                           link_args: windows ? ['-static'] : [])
 test('bandmap', bandmap_test)

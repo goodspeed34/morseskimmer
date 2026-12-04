@@ -81,7 +81,9 @@ SquashFS payload through FUSE and can also extract it.
 Meson fetches the libmorsedec revision pinned in
 [the wrap file](subprojects/libmorsedec.wrap) when the source is absent from
 `subprojects/libmorsedec`; pass `--proxy` if the build host needs one to reach
-GitHub for that.
+GitHub for that. A copy present in `subprojects/libmorsedec` is used as-is and
+is not refreshed, so remove it after a wrap revision bump to pick up the new
+one.
 
 The version and checksum build arguments are at the top of
 [packaging/builder.Dockerfile](packaging/builder.Dockerfile). When changing the
