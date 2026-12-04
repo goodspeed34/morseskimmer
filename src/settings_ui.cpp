@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <chrono>
 #include <future>
+#include <map>
 #include <stdexcept>
 #include <thread>
 
@@ -90,6 +91,64 @@ std::string downloadScp() {
 
 std::string utf8(const wxString& text) { return text.ToStdString(wxConvUTF8); }
 
+const std::map<wxString, wxString>& tooltips() {
+    static const std::map<wxString, wxString> values{
+        {"Mode", "Choose 3 kHz audio, SDR I/Q, ExpertSDR TCI, or SDR Console as the receiver source."},
+        {"CW pitch (Hz)", "Set the expected CW audio pitch; this also positions the audio filter and RF labels."},
+        {"Filter bandwidth (Hz, 0 = full)", "Limit audio decoding around the CW pitch. Use 0 to decode the full audio range."},
+        {"CW sideband", "Choose whether the CW signal is above or below the radio dial frequency."},
+        {"I/Q center frequency (Hz)", "Set the RF center of an SDR I/Q stream, or leave blank to follow the CAT dial."},
+        {"TCI host", "Enter the ExpertSDR computer name or IP address running the TCI server."},
+        {"TCI port", "Enter the TCI server TCP port configured in ExpertSDR."},
+        {"TCI receiver", "Choose which ExpertSDR receiver supplies audio or I/Q data."},
+        {"TCI sample rate", "Choose the stream sample rate configured for the selected receiver in ExpertSDR."},
+        {"SDRRepeater.dll", "Choose SDR Console's SDRRepeater.dll, or use automatic detection."},
+        {"Data Repeater host", "Enter the computer name or IP address running SDR Console's Data Repeater."},
+        {"Data Repeater TCP port", "Enter the TCP port configured for the SDR Console Data Repeater."},
+        {"Local UDP listener port", "Choose the local UDP port that receives I/Q and frequency updates."},
+        {"Capture from", "Choose a recording input, system playback loopback, or a running application's audio."},
+        {"Input device", "Select the mono audio input or stereo I/Q input to capture."},
+        {"Playback device", "Select the playback output to capture through loopback."},
+        {"Playback application", "Select a running application whose audio should be captured."},
+        {"Sample rate", "Match the capture device's sample rate; I/Q mode needs enough bandwidth for both channels."},
+        {"Control backend", "Select the radio control service. Choose None to disable CAT control."},
+        {"Host", "Enter the computer name or IP address of the selected radio control service."},
+        {"Port", "Enter the TCP port used by the selected radio control service."},
+        {"OmniRig rig", "Choose which OmniRig instance is connected to the radio."},
+        {"Decoder limit", "Use a fixed decoder count or adjust the count based on CPU load."},
+        {"Maximum decoders", "Set the maximum number of simultaneous CW decoders."},
+        {"Decode only within the selected CW band plan", "Limit decoding to the selected region's CW segments when RF frequency is known."},
+        {"HF band plan", "Choose the IARU regional CW segment plan used by the decoder filter."},
+        {"Disable animations for Morse Skimmer windows", "Turn off window transition animations in Windows."},
+        {"Callsign", "Enter the station callsign used to identify published DX spots."},
+        {"First name", "Enter the operator's first name for the Telnet greeting."},
+        {"QTH", "Enter the station's location for the Telnet greeting."},
+        {"Grid locator", "Enter the station's Maidenhead locator for the Telnet greeting."},
+        {"Enable Telnet server", "Start the optional Telnet DX cluster on the configured address and port."},
+        {"Listen address (IPv4)", "Choose the local IPv4 address where the Telnet server accepts connections."},
+        {"Telnet port", "Choose the TCP port used by the Telnet cluster."},
+        {"Require a password", "Require Telnet clients to enter the password below when they connect."},
+        {"Password", "Set the password required for Telnet connections."},
+        {"Send only CQ spots", "Send only decoded spots marked as CQ calls to connected Telnet clients."},
+        {"Enable SKIMMER commands", "Allow authorized Telnet clients to control the receiver."},
+        {"Restrict commands to one callsign", "Accept SKIMMER commands only from the callsign entered below."},
+        {"Authorized callsign", "Enter the only callsign allowed to send SKIMMER commands."},
+        {"Send spectrum data to N1MM Logger+", "Enable UDP spectrum and receiver-information broadcasts."},
+        {"Source name", "Set the station name included in N1MM Logger+ spectrum messages."},
+        {"Destination address (IPv4)", "Enter the IPv4 address of the N1MM Logger+ computer."},
+        {"Destination port", "Enter the UDP port where N1MM Logger+ listens for spectrum messages."},
+        {"Validation level", "Choose how much evidence is required before a decoded callsign is shown as verified."},
+        {"Custom callsign file", "Choose an additional .dta, .scp, or plain-text callsign list."},
+        {"Color by", "Color callsign labels by validation confidence or by logger status messages."},
+    };
+    return values;
+}
+
+wxString tooltipFor(const wxString& label) {
+    const auto found = tooltips().find(label);
+    return found == tooltips().end() ? "Configure " + label + " in Settings." : found->second;
+}
+
 struct Page {
     wxPanel* window;
     wxBoxSizer* layout;
@@ -112,13 +171,15 @@ struct Page {
 
     wxWindow* parent() const { return static_cast<wxStaticBoxSizer*>(group)->GetStaticBox(); }
 
-    void row(const wxString& label, wxWindow* field) {
+    void row(const wxString& label, wxWindow* field, bool tooltipField = true) {
         if (!fields) {
             fields = new wxFlexGridSizer(2, window->FromDIP(7), window->FromDIP(10));
             fields->AddGrowableCol(1);
             group->Add(fields, 0, wxEXPAND | wxALL, window->FromDIP(8));
         }
         auto* caption = new wxStaticText(parent(), wxID_ANY, label);
+        const auto help = tooltipFor(label);
+        if (tooltipField) field->SetToolTip(help);
         fields->Add(caption, 0, wxALIGN_CENTER_VERTICAL);
         fields->Add(field, 1, wxEXPAND);
         rowLabels.emplace_back(field, caption);
@@ -156,6 +217,7 @@ struct Page {
     wxCheckBox* check(const wxString& label, bool value) {
         auto* box = new wxCheckBox(parent(), wxID_ANY, label);
         box->SetValue(value);
+        box->SetToolTip(tooltipFor(label));
         group->Add(box, 0, wxLEFT | wxRIGHT | wxTOP | wxBOTTOM, window->FromDIP(6));
         fields = nullptr;
         return box;
@@ -372,12 +434,15 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
                                            "Select SDRRepeater.dll", "SDRRepeater.dll|SDRRepeater.dll",
                                            wxDefaultPosition, wxDefaultSize,
                                            wxFLP_OPEN | wxFLP_FILE_MUST_EXIST | wxFLP_USE_TEXTCTRL);
+        consolePath->SetToolTip(tooltipFor("SDRRepeater.dll"));
         consolePath->GetTextCtrl()->SetEditable(false);
+        consolePath->GetTextCtrl()->SetToolTip(tooltipFor("SDRRepeater.dll"));
         consolePath->GetTextCtrl()->SetHint("Automatic");
         pathLayout->Add(consolePath, 1, wxEXPAND);
         autoDetect = new wxButton(consolePathRow, wxID_ANY, "Auto-detect");
+        autoDetect->SetToolTip("Clear the custom DLL path and search the registered and default SDR Console folders.");
         pathLayout->Add(autoDetect, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, radio.window->FromDIP(6));
-        radio.row("SDRRepeater.dll", consolePathRow);
+        radio.row("SDRRepeater.dll", consolePathRow, false);
         consoleHost = radio.text("Data Repeater host", wxString(s.sdrConsole.host), 255);
         consolePort = radio.number("Data Repeater TCP port", s.sdrConsole.port, 1, 65535);
         consoleListener = radio.number("Local UDP listener port", s.sdrConsole.listener, 1, 65535);
@@ -642,11 +707,14 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
     auto* database = new wxFilePickerCtrl(calls.parent(), wxID_ANY, wxString(s.calls.masterFile),
         "Choose a callsign database", "Callsign lists (*.dta;*.scp;*.txt)|*.dta;*.scp;*.txt|All files|*.*",
         wxDefaultPosition, wxDefaultSize, wxFLP_OPEN | wxFLP_USE_TEXTCTRL);
+    database->GetTextCtrl()->SetToolTip(tooltipFor("Custom callsign file"));
     calls.row("Custom callsign file", database);
     calls.section("Super Check Partial");
     auto* scpRow = new wxBoxSizer(wxHORIZONTAL);
     auto* scpTime = new wxStaticText(calls.parent(), wxID_ANY, "");
+    scpTime->SetToolTip("Shows when the local Super Check Partial callsign list was last downloaded.");
     auto* scpUpdate = new wxButton(calls.parent(), wxID_ANY, "Update");
+    scpUpdate->SetToolTip("Download the latest Super Check Partial callsign list.");
     scpRow->Add(scpTime, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, 12);
     scpRow->Add(scpUpdate, 0);
     calls.group->Add(scpRow, 0, wxEXPAND | wxALL, calls.window->FromDIP(8));
@@ -694,6 +762,8 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
     calls.hint("Both callsign files are used for validation. Logger colors come from authorized SKIMMER/STATUS commands.");
 
     body->Add(dialog.CreateSeparatedButtonSizer(wxOK | wxCANCEL), 0, wxALL | wxEXPAND, dialog.FromDIP(10));
+    if (auto* button = dialog.FindWindow(wxID_OK)) button->SetToolTip("Save these settings and apply them.");
+    if (auto* button = dialog.FindWindow(wxID_CANCEL)) button->SetToolTip("Close without saving changes.");
     showReceiverMode();
     dialog.SetSizerAndFit(body);
     const auto size = dialog.GetSize();
