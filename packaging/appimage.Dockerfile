@@ -21,10 +21,13 @@ ARG https_proxy
 WORKDIR /src
 COPY . /src/
 
-# The receiver and decoder keep release -O3 for DSP. The UI uses -Os.
+# The receiver and decoder keep release -O3 for DSP. The UI uses -Os. The
+# gettext catalog is built by default but is not a dependency of the
+# application, so the narrower compile below has to name it for the install
+# step further down.
 RUN LDFLAGS="-Wl,--gc-sections,--as-needed" meson setup build --buildtype=release \
       -Db_lto=true -Dappimage=true \
- && meson compile -C build MorseSkimmer \
+ && meson compile -C build MorseSkimmer morseskimmer-zh_CN-catalog \
  && meson test -C build --print-errorlogs
 
 # The AppImage icon, drawn by the same code that renders the Windows .ico.
