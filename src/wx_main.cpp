@@ -507,7 +507,7 @@ public:
         SetMinSize(wxSize(mainWindowMinWidth, wxDefaultCoord));
         loadSettings();
         initializeTranslations(settings_.misc.language);
-        SetTitle(_("Morse Skimmer"));
+        SetTitle(_("Morse Skimmer") + " " + wxString::FromUTF8(MS_VERSION));
         receiver_.setInputGainDb(inputGainDb_);
         display_.configure(appearance_);
         createMenu();
