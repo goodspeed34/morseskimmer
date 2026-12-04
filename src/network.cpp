@@ -221,7 +221,7 @@ void SkimmerNetwork::input(Client& client, unsigned char ch, const Command& comm
         client.closing = true;
     } else if (ch == 8 || ch == 127) {
         if (!client.input.empty()) client.input.pop_back();
-    } else if (ch >= 32) {
+    } else if (ch == '\t' || ch >= 32) {
         if (client.input.size() >= 512) client.failed = true;
         else client.input += static_cast<char>(ch);
     }
@@ -263,7 +263,7 @@ void SkimmerNetwork::line(Client& client, const Command& command) {
     std::string verb;
     arguments >> verb;
     if (verb == "SH/DX" || verb == "SHOW/DX") {
-        int count = 10;
+        int count = static_cast<int>(spots_.size());
         if (!(arguments >> std::ws).eof() &&
             (!(arguments >> count) || count < 1 || !(arguments >> std::ws).eof())) {
             queue(client, "Usage: SH/DX [count]\r\n");
@@ -275,12 +275,14 @@ void SkimmerNetwork::line(Client& client, const Command& command) {
         client.receiveSpots = line == "SET/DX";
         queue(client, client.receiveSpots ? "DX spots enabled.\r\n" : "DX spots disabled.\r\n");
     } else if (line.rfind("SKIMMER/", 0) == 0) {
-        if (config_.commands && (!config_.restrictUser || config_.commandUser == client.call))
-            queue(client, command(line) + "\r\n");
-        else queue(client, "SKIMMER commands are disabled for this user.\r\n");
+        if (config_.commands && (!config_.restrictUser || config_.commandUser == client.call)) {
+            const auto response = command(line);
+            if (!response.empty()) queue(client, response + "\r\n");
+        } else queue(client, "SKIMMER commands are disabled for this user.\r\n");
     } else if (!line.empty()) {
         queue(client, "Commands: SH/DX [count], BYE");
-        if (config_.commands) queue(client, ", SKIMMER/SETT, START, STOP, QSY, LO_FREQ, STATUS");
+        if (config_.commands)
+            queue(client, ", SKIMMER/SETT, SKIMMER/START, SKIMMER/STOP, SKIMMER/QSY, SKIMMER/LO_FREQ, SKIMMER/STATUS");
         queue(client, "\r\n");
     }
     queue(client, prompt(client.call));
@@ -303,16 +305,16 @@ void SkimmerNetwork::spot(const std::string& call, std::int64_t hz, int snr, int
     std::ostringstream out;
     out.imbue(std::locale::classic());
     // Legacy clients read the frequency, callsign, comment, and UTC by column.
-    out << "DX de " << std::left << std::setw(9) << (identity_.callsign + "-#:") << ' '
-        << std::right << std::setw(8) << std::fixed << std::setprecision(1) << hz / 1000.0
+    const auto header = "DX de " + identity_.callsign + "-#:";
+    const int frequencyWidth = std::max(0, 24 - static_cast<int>(header.size()));
+    out << header << std::right << std::setw(frequencyWidth) << std::fixed << std::setprecision(1) << hz / 1000.0
         << "  " << std::left << std::setw(12) << call
         << ' ' << std::setw(30) << comment.str() << ' ' << utc << "\r\n";
     std::ostringstream history;
     history.imbue(std::locale::classic());
-    history << ' ' << std::fixed << std::setprecision(1) << hz / 1000.0 << ' ' << call
-            << ' ' << historyDate(stamp) << ' ' << utc << ' ' << snr << " dB " << wpm << " WPM";
-    if (*role) history << ' ' << role;
-    history << "\r\n";
+    history << std::right << std::setw(8) << std::fixed << std::setprecision(1) << hz / 1000.0
+            << "  " << std::left << std::setw(11) << call << ' ' << historyDate(stamp)
+            << ' ' << utc << ' ' << comment.str() << "\r\n";
     spots_.push_back({call, history.str(), hz, now, cq});
     if (spots_.size() > 50) spots_.pop_front();
     const auto line = out.str();
@@ -321,7 +323,7 @@ void SkimmerNetwork::spot(const std::string& call, std::int64_t hz, int snr, int
 }
 
 void SkimmerNetwork::announceSelection(const std::string& call, std::int64_t hz) {
-    if (!listener_ || !config_.commands || !hz || !plausibleCall(call)) return;
+    if (!listener_ || hz <= 0 || !plausibleCall(call)) return;
     std::ostringstream out;
     out.imbue(std::locale::classic());
     out << "To ALL de SKIMMER <" << timeZ("%H%M") << "Z> : Clicked on \"" << call

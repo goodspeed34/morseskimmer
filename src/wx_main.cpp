@@ -1094,14 +1094,14 @@ private:
                 start();
                 status();
                 chart_->Refresh(false);
-                return connectingTci_ ? "TCI receiver connecting." : "Receiver started.";
+                return {};
             }
             if (name == "SKIMMER/STOP" && atEnd()) {
                 stop();
                 updateChannels({});
                 status();
                 chart_->Refresh(false);
-                return "Receiver stopped.";
+                return {};
             }
             if (name == "SKIMMER/QSY") {
                 const auto hz = frequency(1000);
@@ -1109,14 +1109,14 @@ private:
                 if (isTciMode(settings_.mode)) {
                     if (!receiver_.tci()) return "Start the TCI receiver before tuning.";
                     request(hz, false, true);
-                    return "Tuning requested.";
+                    return {};
                 }
                 if (pending_.valid()) return "CAT request in progress.";
                 if (settings_.radio.backend == RadioBackend::None) return "CAT is disabled.";
                 if (settings_.radio.backend == RadioBackend::OmniRig) return "Confirm OmniRig tuning in Morse Skimmer.";
                 request(hz, false, true);
                 status();
-                return "Tuning requested.";
+                return {};
             }
             if (name == "SKIMMER/LO_FREQ") {
                 if (settings_.mode != ReceiverMode::SdrIq) return "Select SDR I/Q (IF) to set the center frequency.";
@@ -1128,7 +1128,7 @@ private:
                 try { applyDecodeRange(previousOrigin != rfOrigin()); }
                 catch (...) { settings_.centerHz = previous; throw; }
                 updateChannels(receiver_.channels());
-                return "I/Q center frequency set for this session.";
+                return {};
             }
             if (name == "SKIMMER/SETT" && atEnd()) {
                 const auto span = decoderRange();
@@ -1160,7 +1160,7 @@ private:
                     loggerStatuses_.erase(loggerStatuses_.begin());
                 loggerStatuses_[call] = {hz, found->second};
                 updateChannels(channels_);
-                return "Callsign status updated.";
+                return {};
             }
             return "Unknown SKIMMER command.";
         } catch (const std::exception& error) {

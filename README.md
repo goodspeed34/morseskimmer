@@ -175,7 +175,8 @@ their corresponding XDG files are missing.
 The local feed uses [Telnet](https://www.rfc-editor.org/rfc/rfc854.html)
 and the [CW Skimmer DX cluster format](https://www.dxatlas.com/cwskimmer/Files/CwSkimmer.pdf#page=73).
 It supports callsign login, optional password, fixed-column `DX de` spots
-with UTC timestamps, `SH/DX` history, and `BYE`. Use `SET/DX` or `SET/NODX`
+with UTC timestamps, `SH/DX` history, and `BYE`. Use `SH/DX` to list all retained
+spots or `SH/DX <count>` to limit the result. Use `SET/DX` or `SET/NODX`
 to control live delivery in the current session. Authorized logger commands include `SKIMMER/START`,
 `SKIMMER/STOP`, `SKIMMER/SETT`, `SKIMMER/STATUS`, `SKIMMER/LO_FREQ` for
 the SDR I/Q (IF) center frequency, and `SKIMMER/QSY` for TCI, rigctld, or FLrig.
