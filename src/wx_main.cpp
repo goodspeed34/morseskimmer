@@ -316,6 +316,90 @@ wxString radioName(RadioBackend backend) {
     }
 }
 
+class InputLevelMeter final : public wxPanel {
+public:
+    explicit InputLevelMeter(wxStatusBar* parent) : wxPanel(parent, wxID_ANY) {
+        SetBackgroundStyle(wxBG_STYLE_PAINT);
+        SetFont(parent->GetFont());
+        SetCursor(wxCursor(wxCURSOR_HAND));
+        SetToolTip(_("Peak input level in dBFS. Yellow starts at -12 dBFS, red at -3 dBFS. "
+                     "CLIP indicates a full-scale sample. Click to adjust digital gain."));
+        Bind(wxEVT_PAINT, &InputLevelMeter::paint, this);
+    }
+
+    void update(Receiver::InputLevel input, bool running) {
+        const auto now = Clock::now();
+        const auto seconds = std::chrono::duration<float>(now - updatedAt_).count();
+        updatedAt_ = now;
+        if (!running) clipUntil_ = {};
+        else if (input.clipped) clipUntil_ = now + std::chrono::seconds(1);
+        const bool clipped = now < clipUntil_;
+        const float peakDb = 20.0f * std::log10(std::max(1, input.peak) / 32768.0f);
+        const float level = running ? std::max({floorDb, peakDb, levelDb_ - 30.0f * seconds}) : floorDb;
+        if (level == levelDb_ && clipped == clipped_) return;
+        levelDb_ = level;
+        clipped_ = clipped;
+        Refresh(false);
+    }
+
+private:
+    using Clock = std::chrono::steady_clock;
+    static constexpr float floorDb = -60.0f;
+
+    void paint(wxPaintEvent&) {
+        wxAutoBufferedPaintDC dc(this);
+        const auto background = GetParent()->GetBackgroundColour();
+        const auto foreground = GetParent()->GetForegroundColour();
+        dc.SetBackground(wxBrush(background));
+        dc.Clear();
+        dc.SetFont(GetFont());
+        dc.SetTextForeground(foreground);
+        dc.SetPen(*wxTRANSPARENT_PEN);
+
+        const auto size = GetClientSize();
+        const auto inputLabel = _("Input");
+        const auto clipLabel = _("CLIP");
+        const auto label = dc.GetTextExtent(inputLabel);
+        const auto clip = dc.GetTextExtent(clipLabel);
+        const int gap = FromDIP(5);
+        const int left = gap + label.x + gap;
+        const int right = size.x - clip.x - 3 * gap;
+        const int barHeight = FromDIP(8);
+        const int top = (size.y - barHeight) / 2;
+        if (right <= left || top < 0) return;
+        dc.DrawText(inputLabel, gap, (size.y - label.y) / 2);
+        const wxColour track((3 * background.Red() + foreground.Red()) / 4,
+                             (3 * background.Green() + foreground.Green()) / 4,
+                             (3 * background.Blue() + foreground.Blue()) / 4);
+        dc.SetBrush(wxBrush(track));
+        dc.DrawRectangle(left, top, right - left, barHeight);
+
+        const auto xAt = [=](float db) {
+            return left + static_cast<int>(std::lround((db - floorDb) / -floorDb * (right - left)));
+        };
+        const auto fill = [&](float low, float high, const wxColour& color) {
+            const int start = xAt(low);
+            const int end = xAt(std::min(high, levelDb_));
+            if (end <= start) return;
+            dc.SetBrush(wxBrush(color));
+            dc.DrawRectangle(start, top, end - start, barHeight);
+        };
+        fill(floorDb, -12.0f, wxColour(45, 171, 100));
+        fill(-12.0f, -3.0f, wxColour(231, 185, 50));
+        fill(-3.0f, 0.0f, wxColour(230, 76, 76));
+        if (clipped_) {
+            dc.SetBrush(wxBrush(wxColour(173, 35, 49)));
+            dc.DrawRectangle(right + gap, (size.y - clip.y) / 2, clip.x + gap, clip.y);
+            dc.SetTextForeground(*wxWHITE);
+            dc.DrawText(clipLabel, right + gap + gap / 2, (size.y - clip.y) / 2);
+        }
+    }
+
+    Clock::time_point updatedAt_{Clock::now()}, clipUntil_{};
+    float levelDb_ = floorDb;
+    bool clipped_ = false;
+};
+
 class MainWindow final : public wxFrame {
 public:
     MainWindow() : wxFrame(nullptr, wxID_ANY, "Morse Skimmer", wxDefaultPosition, wxSize(900, 590)), timer_(this) {
@@ -323,6 +407,7 @@ public:
         loadSettings();
         initializeTranslations(settings_.misc.language);
         SetTitle(_("Morse Skimmer"));
+        receiver_.setInputGainDb(inputGainDb_);
         display_.configure(appearance_);
         createMenu();
         auto* body = new wxPanel(this);
@@ -385,9 +470,20 @@ public:
         auto* root = new wxBoxSizer(wxVERTICAL);
         root->Add(body, 1, wxEXPAND);
         SetSizer(root);
-        CreateStatusBar(4);
-        const int widths[] = {155, 135, -1, 125};
-        SetStatusWidths(4, widths);
+        auto* statusBar = CreateStatusBar(5);
+        const int widths[] = {FromDIP(140), FromDIP(120), -1, FromDIP(110), FromDIP(148)};
+        SetStatusWidths(5, widths);
+        inputMeter_ = new InputLevelMeter(statusBar);
+        inputMeter_->Bind(wxEVT_LEFT_UP, [this](wxMouseEvent&) { showInputGain(); });
+        const auto positionMeter = [this, statusBar] {
+            wxRect rect;
+            if (statusBar->GetFieldRect(4, rect)) inputMeter_->SetSize(rect);
+        };
+        statusBar->Bind(wxEVT_SIZE, [statusBar, positionMeter](wxSizeEvent& event) {
+            event.Skip();
+            statusBar->CallAfter(positionMeter);
+        });
+        positionMeter();
         setWindowTransitions(*this, settings_.misc.disableAnimation);
         try {
             masterCalls_ = readMasterCalls(settings_.calls);
@@ -473,6 +569,9 @@ private:
         config_ = std::make_unique<wxFileConfig>("Morse Skimmer", "", configDir + wxFILE_SEP_PATH + "settings.ini",
                                                  "", wxCONFIG_USE_LOCAL_FILE);
         settings_ = readAppSettings(*config_);
+        inputGainDb_ = std::clamp(config_->ReadLong("/Receiver/InputGainDb", 0),
+                                  static_cast<long>(Receiver::minInputGainDb),
+                                  static_cast<long>(Receiver::maxInputGainDb));
         auto slider = [this](const wxString& name) {
             return static_cast<int>(std::clamp(config_->ReadLong("/Waterfall/" + name, 50), 0L, 100L));
         };
@@ -482,9 +581,58 @@ private:
 
     bool capturing() const { return receiver_.running() || connectingTci_; }
 
+    void showInputGain() {
+        wxDialog dialog(this, wxID_ANY, _("Input Gain"));
+        setWindowTransitions(dialog, settings_.misc.disableAnimation);
+        auto* layout = new wxBoxSizer(wxVERTICAL);
+        const int margin = FromDIP(12);
+        auto* value = new wxStaticText(&dialog, wxID_ANY, "");
+        auto* slider = new wxSlider(&dialog, wxID_ANY, inputGainDb_, Receiver::minInputGainDb,
+                                    Receiver::maxInputGainDb, wxDefaultPosition, FromDIP(wxSize(280, -1)));
+        auto* hint = new wxStaticText(&dialog, wxID_ANY, _("To prevent source clipping, lower the gain at the source."));
+        hint->Wrap(FromDIP(280));
+        layout->Add(value, 0, wxALL, margin);
+        layout->Add(slider, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, margin);
+        layout->Add(hint, 0, wxLEFT | wxRIGHT | wxBOTTOM, margin);
+        auto* buttons = new wxBoxSizer(wxHORIZONTAL);
+        auto* reset = new wxButton(&dialog, wxID_ANY, _("Reset"));
+        auto* done = new wxButton(&dialog, wxID_OK, _("Done"));
+        buttons->Add(reset, 0, wxRIGHT, margin);
+        buttons->Add(done);
+        layout->Add(buttons, 0, wxALIGN_RIGHT | wxLEFT | wxRIGHT | wxBOTTOM, margin);
+        dialog.SetEscapeId(wxID_OK);
+
+        const int previous = inputGainDb_;
+        const auto apply = [&] {
+            inputGainDb_ = slider->GetValue();
+            receiver_.setInputGainDb(inputGainDb_);
+            value->SetLabel(wxString::Format(_("Digital gain  %+d dB"), inputGainDb_));
+        };
+        slider->Bind(wxEVT_SLIDER, [&](wxCommandEvent&) { apply(); });
+        reset->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) {
+            slider->SetValue(0);
+            apply();
+        });
+        apply();
+        dialog.SetSizerAndFit(layout);
+        const auto anchor = inputMeter_->ClientToScreen(wxPoint(inputMeter_->GetClientSize().x, 0));
+        const auto size = dialog.GetSize();
+        dialog.Move(anchor - wxPoint(size.x, size.y + margin));
+        slider->SetFocus();
+        dialog.ShowModal();
+        if (inputGainDb_ != previous) {
+            config_->Write("/Receiver/InputGainDb", static_cast<long>(inputGainDb_));
+            if (!config_->Flush()) {
+                message_ = _("Could not save input gain.");
+                status();
+            }
+        }
+    }
+
     void stop() {
         connectingTci_.reset();
         receiver_.stop();
+        inputMeter_->update({}, false);
     }
 
     void status() {
@@ -1421,6 +1569,7 @@ private:
             const auto size = chart_->GetClientSize();
             updateView(size.x, size.y);
         }
+        inputMeter_->update(receiver_.inputLevel(), receiver_.running());
     }
 
     Receiver receiver_;
@@ -1438,6 +1587,8 @@ private:
     Chart* scopeChart_ = nullptr;
     wxToolBar* toolbar_ = nullptr;
     wxButton* dialButton_ = nullptr;
+    InputLevelMeter* inputMeter_ = nullptr;
+    int inputGainDb_ = 0;
     wxBitmap startIcon_, stopIcon_;
     bool shownRunning_ = false;
     wxFrame *scope_ = nullptr, *calls_ = nullptr;

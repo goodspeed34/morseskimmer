@@ -101,6 +101,11 @@ std::vector<AudioInput> audioInputs();
 class Receiver {
 public:
     using Spectrum = std::array<float, 512>;
+    struct InputLevel {
+        int peak = 0;
+        bool clipped = false;
+    };
+    static constexpr int minInputGainDb = -30, maxInputGainDb = 30;
     ~Receiver();
     bool running() const { return input_ != nullptr || playback_ != nullptr; }
     using DecodeRange = std::optional<std::pair<int, int>>;
@@ -114,7 +119,9 @@ public:
     void reset();
     void resetDecoders();
     void setDecoding(bool enabled);
+    void setInputGainDb(int db);
     bool poll();
+    InputLevel inputLevel() const { return inputLevel_; }
     std::vector<Channel> channels() const;
     const Spectrum& spectrum() const { return spectrum_; }
     const std::vector<Spectrum>& spectrumFrames() const { return frames_; }
@@ -138,6 +145,8 @@ private:
     std::array<fftwf_complex, maxFftSize> fftOutput_{};
     std::array<float, maxFftSize> window_{};
     Spectrum spectrum_{};
+    InputLevel inputLevel_;
+    float inputGain_ = 1.0f;
     std::array<std::int16_t, maxFftSize * 2> fftHistory_{};
     std::size_t historyCount_ = 0;
     std::vector<Spectrum> frames_;

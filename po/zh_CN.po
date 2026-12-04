@@ -1004,3 +1004,28 @@ msgstr "无法打开 Morse Skimmer 项目网站。"
 
 msgid "Could not open the Morse Skimmer source code page."
 msgstr "无法打开 Morse Skimmer 源代码页面。"
+
+msgid "Peak input level in dBFS. Yellow starts at -12 dBFS, red at -3 dBFS. CLIP indicates a full-scale sample. Click to adjust digital gain."
+msgstr "输入峰值电平，单位为 dBFS。黄色从 -12 dBFS 开始，红色从 -3 dBFS 开始。削波表示采样值达到满量程。点击可调整数字增益。"
+
+msgid "Input"
+msgstr "输入"
+
+msgid "CLIP"
+msgstr "削波"
+
+msgid "Input Gain"
+msgstr "输入增益"
+
+msgid "To prevent source clipping, lower the gain at the source."
+msgstr "要避免信号源削波，请降低信号源的增益。"
+
+msgid "Done"
+msgstr "完成"
+
+#, c-format
+msgid "Digital gain  %+d dB"
+msgstr "数字增益  %+d dB"
+
+msgid "Could not save input gain."
+msgstr "无法保存输入增益。"

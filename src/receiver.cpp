@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 
 namespace {
@@ -43,9 +44,14 @@ void Receiver::setDecoding(bool enabled) {
     decoding_ = enabled;
 }
 
+void Receiver::setInputGainDb(int db) {
+    inputGain_ = std::pow(10.0f, std::clamp(db, minInputGainDb, maxInputGainDb) / 20.0f);
+}
+
 void Receiver::reset() {
     resetDecoders();
     spectrum_.fill(0);
+    inputLevel_ = {};
     historyCount_ = 0;
     frames_.clear();
 }
@@ -150,11 +156,13 @@ void Receiver::stop() {
     decoder_ = nullptr;
     range_.reset();
     spectrum_.fill(0);
+    inputLevel_ = {};
     historyCount_ = 0;
     frames_.clear();
 }
 
 bool Receiver::poll() {
+    inputLevel_ = {};
     if (!running()) return false;
     const bool iq = !isAudioMode(mode_);
     const std::size_t channels = iq ? 2 : 1;
@@ -166,6 +174,14 @@ bool Receiver::poll() {
         blocks = std::min<long>(available / displayHop_, blocks);
     }
     std::array<std::int16_t, maxDisplayHop * 2> input;
+    constexpr int minSample = std::numeric_limits<std::int16_t>::min();
+    constexpr int maxSample = std::numeric_limits<std::int16_t>::max();
+    const bool adjustGain = inputGain_ != 1.0f;
+    const auto scale = [this](std::int16_t sample) {
+        const float scaled = std::clamp(sample * inputGain_, static_cast<float>(minSample),
+                                        static_cast<float>(maxSample));
+        return static_cast<std::int16_t>(std::lround(scaled));
+    };
     bool readSamples = false;
     for (long i = 0; i < blocks; ++i) {
         std::size_t count = displayHop_;
@@ -176,6 +192,14 @@ bool Receiver::poll() {
             const auto result = Pa_ReadStream(input_, input.data(), count);
             if (result != paInputOverflowed) requireAudio(result);
         }
+        auto* end = input.data() + count * channels;
+        const auto [minimum, maximum] = std::minmax_element(input.data(), end);
+        const int low = adjustGain ? scale(*minimum) : *minimum;
+        const int high = adjustGain ? scale(*maximum) : *maximum;
+        inputLevel_.peak = std::max({inputLevel_.peak, -low, high});
+        inputLevel_.clipped |= *minimum == minSample || *maximum == maxSample ||
+                               low == minSample || high == maxSample;
+        if (adjustGain) std::transform(input.data(), end, input.data(), scale);
         if (decoding_ && decoder_) {
             const int ok = iq ? md_process_iq_s16(decoder_, input.data(), count)
                               : md_process_s16(decoder_, input.data(), count);
