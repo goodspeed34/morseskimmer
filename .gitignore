@@ -4,3 +4,4 @@
 /subprojects/packagecache/
 /subprojects/libmorsedec/
 /subprojects/.wraplock
+/.cache/

@@ -12,4 +12,4 @@ struct SdrConsoleSettings {
 
 bool sdrConsoleBridgeAvailable();
 bool sdrConsoleAvailable(const SdrConsoleSettings& settings = {});
-std::unique_ptr<DesktopAudioCapture> openSdrConsole(const SdrConsoleSettings& settings, int sampleRate);
+std::unique_ptr<DesktopAudioCapture> openSdrConsole(const SdrConsoleSettings& settings);

@@ -7,6 +7,9 @@
 
 inline constexpr std::array tciIqSampleRates{48000, 96000, 192000, 384000};
 inline constexpr std::array tciAfSampleRates{8000, 12000, 24000, 48000};
+inline constexpr bool supportsTciIqCaptureRate(unsigned rate) {
+    return rate >= 8000 && rate <= static_cast<unsigned>(tciIqSampleRates.back());
+}
 
 struct TciSettings {
     std::string host = "127.0.0.1";
@@ -24,7 +27,7 @@ public:
     void service();
     bool ready() const;
     std::size_t read(std::int16_t* output, std::size_t frames) override;
-    std::int64_t centerFrequency() override;
+    std::int64_t centerFrequency() const;
     std::int64_t dialFrequency() const;
     int sampleRate() const;
     const std::string& modulation() const;

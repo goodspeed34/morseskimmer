@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <limits>
 #include <mutex>
 #include <type_traits>
 
@@ -129,7 +130,7 @@ const Repeater& repeater() {
 
 class SdrConsoleCapture final : public DesktopAudioCapture {
 public:
-    SdrConsoleCapture(const std::filesystem::path& vendorPath, const SdrConsoleSettings& settings, int rate) : rate_(rate) {
+    SdrConsoleCapture(const std::filesystem::path& vendorPath, const SdrConsoleSettings& settings) {
         initializeRepeaterSockets();
         {
             const std::lock_guard<std::mutex> lock(mutex_);
@@ -159,74 +160,37 @@ public:
         repeater().close();
     }
 
-    std::int64_t centerFrequency() override {
+    CaptureSpectrum spectrumInfo() override {
         const std::lock_guard<std::mutex> lock(mutex_);
+        if (!sourceRate_ || center_ <= 0) return {};
+        if (sourceRate_ < 8000 || sourceRate_ > std::numeric_limits<int>::max())
+            throw std::runtime_error("The SDR Console I/Q sample rate is invalid.");
         acknowledgedCenter_ = center_;
-        return center_;
+        acknowledgedRate_ = sourceRate_;
+        return {center_, static_cast<int>(sourceRate_)};
     }
 
     std::size_t read(std::int16_t* output, std::size_t frames) override {
         const std::lock_guard<std::mutex> lock(mutex_);
         if (GetTickCount64() - lastPacket_ >= 5000)
             throw std::runtime_error("No I/Q data from SDR Console. Start the radio and check the UDP listener port.");
-        if (center_ <= 0 || center_ != acknowledgedCenter_ || !sourceRate_) return 0;
-        if (sourceRate_ != filterRate_) configureFilter();
-        if (position_ < oldest_ + half_) {
-            position_ = oldest_ + half_;
-            phase_ = 0;
-        }
-        std::size_t count = 0;
-        for (; count < frames && position_ + half_ < written_; ++count) {
-            const auto* filter = weights_.data() + (phase_ * phases / rate_) * taps_;
-            float i = 0, q = 0;
-            for (std::size_t tap = 0; tap < taps_; ++tap) {
-                const auto& sample = samples_[(position_ - half_ + tap) & (capacity - 1)];
-                i += filter[tap] * sample[0];
-                q += filter[tap] * sample[1];
-            }
-            output[2 * count] = pcm(i);
-            output[2 * count + 1] = pcm(q);
-            const auto advance = static_cast<std::uint64_t>(phase_) + sourceRate_;
-            position_ += advance / rate_;
-            phase_ = static_cast<unsigned>(advance % rate_);
+        if (center_ <= 0 || center_ != acknowledgedCenter_ || sourceRate_ != acknowledgedRate_) return 0;
+        position_ = std::max(position_, oldest_);
+        const auto count = static_cast<std::size_t>(std::min<std::uint64_t>(frames, written_ - position_));
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto& sample = samples_[position_++ & (capacity - 1)];
+            output[2 * i] = sample[0];
+            output[2 * i + 1] = sample[1];
         }
         return count;
     }
 
 private:
-    using Sample = std::array<float, 2>;
+    using Sample = std::array<std::int16_t, 2>;
     static constexpr std::size_t capacity = 1 << 19;
-    static constexpr unsigned phases = 64;
 
     static std::int16_t pcm(float value) {
         return static_cast<std::int16_t>(std::clamp(value, -32768.0f, 32767.0f));
-    }
-
-    void configureFilter() {
-        if (sourceRate_ < 32000)
-            throw std::runtime_error("The SDR Console stream needs at least 32 kHz of I/Q bandwidth.");
-        const double ratio = std::min<double>(1, static_cast<double>(rate_) / sourceRate_);
-        half_ = static_cast<std::size_t>(std::ceil(12 / ratio));
-        if (half_ > 8192)
-            throw std::runtime_error("Select a narrower SDR Console stream bandwidth or a higher sample rate.");
-        taps_ = half_ * 2 + 1;
-        weights_.resize(taps_ * phases);
-        constexpr double pi = 3.14159265358979323846;
-        const auto cutoff = 0.42 * ratio;
-        for (unsigned phase = 0; phase < phases; ++phase) {
-            auto* filter = weights_.data() + phase * taps_;
-            float sum = 0;
-            for (std::size_t tap = 0; tap < taps_; ++tap) {
-                const double offset = static_cast<double>(tap) - half_ - static_cast<double>(phase) / phases;
-                const double angle = 2 * pi * cutoff * offset;
-                const double sinc = angle == 0 ? 1 : std::sin(angle) / angle;
-                const double window = 0.5 * (1 + std::cos(pi * (static_cast<double>(tap) - half_) / half_));
-                filter[tap] = static_cast<float>(sinc * window);
-                sum += filter[tap];
-            }
-            for (std::size_t tap = 0; tap < taps_; ++tap) filter[tap] /= sum;
-        }
-        filterRate_ = sourceRate_;
     }
 
     static void CALLBACK receiveRadio(const wchar_t*, long long frequency, unsigned bandwidth) {
@@ -236,7 +200,6 @@ private:
         active_->sourceRate_ = bandwidth;
         active_->oldest_ = active_->written_;
         active_->position_ = active_->written_;
-        active_->phase_ = 0;
     }
 
     static void CALLBACK receiveIq(const void* data, int bits, int frames) {
@@ -252,8 +215,7 @@ private:
             auto& sample = capture.samples_[capture.written_++ & (capacity - 1)];
             for (std::size_t channel = 0; channel < sample.size(); ++channel) {
                 const auto index = 2 * static_cast<std::size_t>(frame) + channel;
-                const float value = bits == 16 ? pcm16[index] : pcm32[index];
-                sample[channel] = std::isfinite(value) ? value : 0;
+                sample[channel] = bits == 16 ? pcm16[index] : std::isfinite(pcm32[index]) ? pcm(pcm32[index]) : 0;
             }
         }
         if (capture.written_ - capture.oldest_ > capacity) capture.oldest_ = capture.written_ - capacity;
@@ -261,13 +223,10 @@ private:
 
     static inline std::mutex mutex_;
     static inline SdrConsoleCapture* active_ = nullptr;
-    const int rate_;
-    unsigned sourceRate_ = 0, filterRate_ = 0, phase_ = 0;
+    unsigned sourceRate_ = 0, acknowledgedRate_ = 0;
     std::int64_t center_ = 0, acknowledgedCenter_ = 0;
     std::uint64_t written_ = 0, oldest_ = 0, position_ = 0, lastPacket_ = GetTickCount64();
-    std::size_t half_ = 0, taps_ = 0;
     std::vector<Sample> samples_ = std::vector<Sample>(capacity);
-    std::vector<float> weights_;
 };
 }
 
@@ -284,16 +243,15 @@ bool sdrConsoleBridgeAvailable() { return false; }
 bool sdrConsoleAvailable(const SdrConsoleSettings&) { return false; }
 #endif
 
-std::unique_ptr<DesktopAudioCapture> openSdrConsole(const SdrConsoleSettings& settings, int sampleRate) {
+std::unique_ptr<DesktopAudioCapture> openSdrConsole(const SdrConsoleSettings& settings) {
 #ifdef _WIN32
     if (sdrConsoleBridgeAvailable()) {
         const auto path = findRepeater(settings);
-        if (!path.empty()) return std::make_unique<SdrConsoleCapture>(path, settings, sampleRate);
+        if (!path.empty()) return std::make_unique<SdrConsoleCapture>(path, settings);
         throw std::runtime_error("Could not find SDRRepeater.dll. Select it in Settings on the Radio tab.");
     }
 #else
     (void)settings;
-    (void)sampleRate;
 #endif
     throw std::runtime_error("SDR Console V3 requires the installed SDRRepeater.dll and the Morse Skimmer MFC bridge.");
 }

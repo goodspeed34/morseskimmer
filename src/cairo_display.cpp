@@ -407,7 +407,9 @@ void paintBandScope(cairo_t* cr, int width, int height, ReceiverBand band,
     if (width < 45 || height < 40) return;
     constexpr int left = 14, top = 8;
     const int right = width - 24, bottom = height - 24;
-    const auto xAt = [&](int hz) { return left + (hz - band.low) * (right - left) / (band.high - band.low); };
+    const auto xAt = [&](int hz) {
+        return left + static_cast<double>(hz - band.low) * (right - left) / (band.high - band.low);
+    };
     cairo_set_font_size(cr, 11);
     cairo_set_line_width(cr, 1);
     color(cr, colors.foreground, 0.25);
@@ -417,13 +419,18 @@ void paintBandScope(cairo_t* cr, int width, int height, ReceiverBand band,
         cairo_line_to(cr, right, y);
     }
     cairo_stroke(cr);
-    for (int hz = band.low < 0 ? band.low : band.tick; hz <= band.high; hz += band.tick) {
+    for (int hz = band.low < 0 ? band.low - band.low % band.tick : band.tick; hz <= band.high; hz += band.tick) {
         const auto x = xAt(hz);
         color(cr, colors.foreground, 0.25);
         cairo_move_to(cr, x + .5, top);
         cairo_line_to(cr, x + .5, bottom);
         cairo_stroke(cr);
-        text(cr, std::clamp(x - 13, 4, width - 37), bottom + 16, frequency(hz, band.low < 0), colors.foreground);
+        const auto label = frequency(hz, band.low < 0);
+        cairo_text_extents_t extents{};
+        cairo_text_extents(cr, label.c_str(), &extents);
+        const auto labelWidth = extents.x_advance;
+        text(cr, std::clamp(x - labelWidth / 2, 4.0, std::max(4.0, width - labelWidth - 4)),
+             bottom + 16, label, colors.foreground);
     }
     if (!live) return;
     color(cr, colors.foreground);

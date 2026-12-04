@@ -416,7 +416,7 @@ public:
         createToolbar();
         createBandmapToolbar(body, col);
         chart_ = new WaterfallCanvas(body, display_, [this](auto* cr, CanvasColors colors) {
-            display_.paintOverlay(cr, plot_, receiverBand(settings_.mode), channels_, liveId(), receiver_.running(),
+            display_.paintOverlay(cr, plot_, waterfallBand_, channels_, liveId(), receiver_.running(),
                                   labelOptions(), colors);
         });
         chart_->SetToolTip(_("Drag or scroll to pan through frequency. Click a signal or callsign label to open its transcript."));
@@ -733,7 +733,7 @@ private:
         auto plan = settings_.misc;
         plan.cwOnly = true;
         return {filteringLabels_ ? labelMode_ : BandmapLabelMode::RawText, showReports_,
-                cwDecodeRange(filterBand(settings_), rfOrigin(), rfDirection(), plan)};
+                cwDecodeRange(filterBand(settings_, receiverCoverage()), rfOrigin(), rfDirection(), plan)};
     }
 
     void showLabelMenu(wxToolBar& toolbar) {
@@ -761,7 +761,20 @@ private:
         return isAudioMode(settings_.mode) ? 0 : rfOrigin();
     }
 
+    ReceiverBand receiverCoverage() const {
+        if (receiver_.running()) return receiver_.band();
+        const int rate = settings_.mode == ReceiverMode::TciIq ? settings_.tci.iqSampleRate :
+                         settings_.mode == ReceiverMode::SdrConsole ? defaultAudioSampleRate : settings_.sampleRate;
+        return receiverBand(settings_.mode, rate);
+    }
+
     void updateView(int width, int height) {
+        const auto band = receiverCoverage();
+        if (band != waterfallBand_) {
+            waterfallBand_ = band;
+            display_.clear();
+            viewInitialized_ = false;
+        }
         plot_.right = width - 10;
         const auto bandmapWidth = std::clamp(width / 4, bandmapMinWidth_, std::max(318, bandmapMinWidth_));
         if (showBandmap_ && bandmapHeading_->GetMinSize().x != bandmapWidth) {
@@ -769,15 +782,18 @@ private:
             bandmapHeading_->GetParent()->Layout();
         }
         plot_.rfCenterHz = waterfallCenterHz();
-        const wxString title = plot_.rfCenterHz ? _("Waterfall  |  RF kHz") :
-                               isAudioMode(settings_.mode) ? _("Waterfall  |  Audio Hz") : _("Waterfall  |  Offset Hz");
+        wxString title = plot_.rfCenterHz ? _("Waterfall  |  RF kHz") : _("Waterfall  |  Offset Hz");
+        if (isAudioMode(settings_.mode)) {
+            const auto passband = filterBand(settings_);
+            title = wxString::Format(_("Waterfall  |  Audio Hz  |  BW %d Hz"), passband.high - passband.low);
+        }
         if (waterfallHeading_->GetLabel() != title) waterfallHeading_->SetLabel(title);
         plot_.scaleRight = plot_.right - (showBandmap_ ? bandmapWidth : 0);
         plot_.waterfallRight = plot_.scaleRight - (plot_.rfCenterHz ? 80 : 60);
         plot_.frequency.top = 2;
         plot_.frequency.bottom = std::max(2, height - 8);
-        plot_.frequency.hzPerPixel = isAudioMode(settings_.mode) ? 8 : 32;
-        const auto band = receiverBand(settings_.mode);
+        // Fit the full I/Q span in roughly 400 rows at the normal window size.
+        plot_.frequency.hzPerPixel = isAudioMode(settings_.mode) ? 8 : std::max(32, (band.high - band.low - 1) / 400 + 1);
         const int span = std::max(0, plot_.frequency.bottom - plot_.frequency.top - 1) * plot_.frequency.hzPerPixel;
         if (!viewInitialized_) {
             if (isAudioMode(settings_.mode) && settings_.filterBandwidth > 0)
@@ -973,7 +989,7 @@ private:
             setWindowTransitions(*window, settings_.misc.disableAnimation);
             if (scope) {
                 scopeChart_ = new Chart(window, [this](auto* cr, int w, int h, CanvasColors colors) {
-                    paintBandScope(cr, w, h, receiverBand(settings_.mode), filteredSpectrum(receiver_.spectrum()),
+                    paintBandScope(cr, w, h, receiverCoverage(), filteredSpectrum(receiver_.spectrum()),
                                    liveId() ? std::optional<int>(transcript_->hz) : std::nullopt, receiver_.running(),
                                    colors);
                 });
@@ -1040,7 +1056,9 @@ private:
     }
 
     std::int64_t rfOrigin() const {
-        if (settings_.mode == ReceiverMode::SdrConsole || settings_.mode == ReceiverMode::TciIq)
+        if (settings_.mode == ReceiverMode::SdrConsole)
+            return receiver_.running() ? consoleSpectrum_.centerHz : 0;
+        if (settings_.mode == ReceiverMode::TciIq)
             return receiver_.running() ? streamCenterHz_ : 0;
         if (settings_.mode == ReceiverMode::TciAf) {
             const auto* tci = receiver_.tci();
@@ -1058,13 +1076,14 @@ private:
     }
 
     Receiver::DecodeRange decoderRange() const {
-        return cwDecodeRange(filterBand(settings_), rfOrigin(), rfDirection(), settings_.misc);
+        if (settings_.mode == ReceiverMode::SdrConsole && !consoleSpectrum_.sampleRate) return {};
+        return cwDecodeRange(filterBand(settings_, receiverCoverage()), rfOrigin(), rfDirection(), settings_.misc);
     }
 
     Receiver::Spectrum filteredSpectrum(Receiver::Spectrum spectrum) const {
         if (!isAudioMode(settings_.mode) || settings_.filterBandwidth == 0) return spectrum;
-        const auto source = receiverBand(settings_.mode);
-        const auto filter = filterBand(settings_);
+        const auto source = receiverCoverage();
+        const auto filter = filterBand(settings_, source);
         for (std::size_t i = 0; i < spectrum.size(); ++i) {
             const double hz = source.low + (source.high - source.low) * static_cast<double>(i) / (spectrum.size() - 1);
             if (hz < filter.low || hz >= filter.high) spectrum[i] = 0;
@@ -1114,12 +1133,11 @@ private:
             bool audioChanged = next.mode != previous.mode;
             if (isTciMode(next.mode)) {
                 audioChanged |= tciOptions(next) != tciOptions(previous);
+            } else if (next.mode == ReceiverMode::SdrConsole) {
+                audioChanged |= consoleOptions(next.sdrConsole) != consoleOptions(previous.sdrConsole);
             } else {
-                audioChanged |= next.sampleRate != previous.sampleRate;
-                if (next.mode == ReceiverMode::SdrConsole)
-                    audioChanged |= consoleOptions(next.sdrConsole) != consoleOptions(previous.sdrConsole);
-                else
-                    audioChanged |= next.audioSource != previous.audioSource || inputSelection(next) != inputSelection(previous);
+                audioChanged |= next.sampleRate != previous.sampleRate ||
+                                next.audioSource != previous.audioSource || inputSelection(next) != inputSelection(previous);
             }
             const auto radioOptions = [](const RadioSettings& radio) {
                 return std::tie(radio.backend, radio.host, radio.port, radio.rig);
@@ -1233,10 +1251,10 @@ private:
             return;
         }
         if (settings_.mode == ReceiverMode::SdrConsole) {
-            streamCenterHz_ = 0;
-            auto stream = openSdrConsole(settings_.sdrConsole, settings_.sampleRate);
-            receiver_.start(-1, settings_.mode, decoderRange(), decoderLimit(settings_.misc),
-                            AudioSource::Recording, {}, settings_.sampleRate, std::move(stream));
+            consoleSpectrum_ = {};
+            auto stream = openSdrConsole(settings_.sdrConsole);
+            receiver_.start(-1, settings_.mode, {}, decoderLimit(settings_.misc),
+                            AudioSource::Recording, {}, defaultAudioSampleRate, std::move(stream));
             display_.clear();
             return;
         }
@@ -1479,10 +1497,10 @@ private:
         const auto now = std::chrono::steady_clock::now();
         try {
             if (settings_.mode == ReceiverMode::SdrConsole && receiver_.running()) {
-                const auto center = receiver_.centerFrequency();
-                if (center != streamCenterHz_) {
-                    streamCenterHz_ = center;
-                    receiver_.reset();
+                const auto info = receiver_.spectrumInfo();
+                if (info != consoleSpectrum_) {
+                    consoleSpectrum_ = info;
+                    receiver_.updateCaptureSpectrum(info);
                     display_.clear();
                     applyDecodeRange();
                     updateChannels({});
@@ -1499,7 +1517,12 @@ private:
                 if (tciRevision_ != tci->tuningRevision()) {
                     tciRevision_ = tci->tuningRevision();
                     streamCenterHz_ = tci->centerFrequency();
-                    receiver_.reset();
+                    if (settings_.mode == ReceiverMode::TciIq) {
+                        const int rate = tci->sampleRate();
+                        receiver_.updateCaptureSpectrum({streamCenterHz_, rate});
+                    } else {
+                        receiver_.reset();
+                    }
                     display_.clear();
                     applyDecodeRange();
                     updateChannels({});
@@ -1518,7 +1541,7 @@ private:
                     nextChannelRead_ = now + std::chrono::milliseconds(75);
                 }
                 if (!frames.empty()) {
-                    network_.spectrum(filteredSpectrum(frames.back()), receiverBand(settings_.mode), rfOrigin(), rfDirection());
+                    network_.spectrum(filteredSpectrum(frames.back()), receiverCoverage(), rfOrigin(), rfDirection());
                     chart_->Refresh(false);
                     if (visible(scope_) && now >= nextScopePaint_) {
                         scopeChart_->Refresh(false);
@@ -1565,9 +1588,10 @@ private:
             receiver_.running() && settings_.radio.backend != RadioBackend::None) {
             request(0, true);
         }
-        if (plot_.rfCenterHz != waterfallCenterHz()) {
+        if (plot_.rfCenterHz != waterfallCenterHz() || receiverCoverage() != waterfallBand_) {
             const auto size = chart_->GetClientSize();
             updateView(size.x, size.y);
+            if (visible(scope_)) scopeChart_->Refresh(false);
         }
         inputMeter_->update(receiver_.inputLevel(), receiver_.running());
     }
@@ -1600,6 +1624,7 @@ private:
     wxTextCtrl* transcriptText_ = nullptr;
     bool showBandmap_ = true, onTop_ = false, blind_ = false, viewInitialized_ = false, transcriptLive_ = false;
     BandmapLayout plot_;
+    ReceiverBand waterfallBand_ = receiverBand(ReceiverMode::Audio);
     int bandmapMinWidth_ = 155;
     BandmapLabelMode labelMode_ = BandmapLabelMode::VerifiedCalls;
     bool filteringLabels_ = true, showReports_ = false;
@@ -1611,6 +1636,7 @@ private:
     std::future<std::int64_t> pending_;
     std::int64_t catDial_ = 0;
     std::int64_t streamCenterHz_ = 0, tciDial_ = 0;
+    CaptureSpectrum consoleSpectrum_;
     std::uint64_t tciRevision_ = 0;
     unsigned pendingRadioGeneration_ = 0, radioGeneration_ = 0;
     bool settingsOpen_ = false, automaticRead_ = false, quietRadioRequest_ = false, dialReadFailed_ = false;

@@ -24,6 +24,7 @@ using namespace std::chrono_literals;
 
 constexpr int initialDial = 14030000, initialDds = 14031000, inBandDial = 14032000;
 constexpr int nextDial = 7020000, nextDds = 7021000;
+constexpr int wideRate = 250000, nextRate = 192000, wideTone = -75000;
 
 void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
@@ -77,8 +78,10 @@ private:
             if (const auto split = args.find(',', 2); split != std::string::npos) {
                 dial = std::stoi(args.substr(split + 1));
                 send("VFO:" + args + ";");
-                if (scripted && iq && dial == nextDial)
+                if (scripted && iq && dial == nextDial) {
                     send("DDS:" + args.substr(0, 1) + "," + std::to_string(nextDds) + ";");
+                    rate = nextRate;
+                }
             } else {
                 send("VFO:" + args + "," + std::to_string(dial) + ";");
             }
@@ -98,6 +101,9 @@ private:
             if (scripted && name == "AUDIO_SAMPLERATE") {
                 require(rate == 24000, "Wrong requested AF sample rate.");
                 rate = 12000; // exercise the server returning a different supported rate
+            } else if (scripted) {
+                require(rate == 384000, "Wrong requested I/Q sample rate.");
+                rate = wideRate;
             }
             send(name + ":" + std::to_string(rate) + ";");
         } else if (name == "IQ_START" || name == "AUDIO_START") {
@@ -106,7 +112,6 @@ private:
             require(rate && (iq || (mono && formatSet)), "Stream started before configuration.");
             if (scripted) {
                 require(receiver == (iq ? 1 : 0), "Wrong receiver number.");
-                if (iq) require(rate == 384000, "Wrong requested I/Q sample rate.");
                 // Inject traffic for a different receiver, a different stream type and a truncated packet.
                 writePacket(1 - receiver, iq ? 0 : 1, 2, false, 0);
                 writePacket(receiver, iq ? 1 : 0, 2, false, 0);
@@ -150,8 +155,7 @@ private:
         write(24, type, 4);
         write(28, legacy ? 0 : channels, 4);
         if (!truncated) {
-            // AF uses a 700 Hz tone. I/Q uses a -1800 Hz tone to expose I/Q reversal.
-            const auto step = 6.283185307179586 * (iq ? -1800 : 700) / rate;
+            const auto step = 6.283185307179586 * (iq ? (scripted ? wideTone : -1800) : 700) / rate;
             for (int i = 0; i < frames; ++i) {
                 const auto angle = initialPhase + i * step;
                 for (int ch = 0; ch < channels; ++ch) {
@@ -204,14 +208,14 @@ void testCapture(bool iq) {
         return capture->ready();
     }, "TCI capture did not start.");
     const int rate = capture->sampleRate();
-    require(rate == (iq ? 384000 : 12000), "Wrong actual sample rate.");
+    require(rate == (iq ? wideRate : 12000), "Wrong actual sample rate.");
     require(capture->dialFrequency() == initialDial, "Initial VFO was not read.");
     if (iq) require(capture->centerFrequency() == initialDds, "I/Q did not use DDS as its RF center.");
     else require(capture->modulation() == "CW", "AF modulation was not read.");
 
     auto receiver = std::make_unique<Receiver>();
     const auto mode = iq ? ReceiverMode::TciIq : ReceiverMode::TciAf;
-    const auto band = receiverBand(mode);
+    const auto band = receiverBand(mode, rate);
     receiver->start(-1, mode, {{band.low, band.high}}, decoderCapacity, AudioSource::Recording,
                     {}, rate, std::move(capture));
 
@@ -219,10 +223,17 @@ void testCapture(bool iq) {
         receiver->tci()->service();
         return receiver->poll() && !receiver->spectrumFrames().empty();
     }, "Receiver did not produce a spectrum.");
-    const auto& spectrum = receiver->spectrum();
-    const auto peak = std::max_element(spectrum.begin(), spectrum.end() - 1) - spectrum.begin();
-    const double peakHz = band.low + (band.high - band.low) * static_cast<double>(peak) / (spectrum.size() - 1);
-    require(std::abs(peakHz - (iq ? -1800 : 700)) < 140, "Spectrum peak has the wrong frequency.");
+    const auto verifySpectrum = [&](int expectedRate, int tone) {
+        const auto coverage = receiver->band();
+        if (iq) require(coverage.low == -expectedRate / 2 && coverage.high == expectedRate / 2,
+                        "I/Q coverage did not follow the sample rate.");
+        const auto& spectrum = receiver->spectrum();
+        const auto peak = std::max_element(spectrum.begin(), spectrum.end() - 1) - spectrum.begin();
+        const auto rowHz = (coverage.high - coverage.low) / static_cast<double>(spectrum.size() - 1);
+        require(spectrum[peak] > .9f && std::abs(coverage.low + rowHz * peak - tone) < rowHz / 2 + 20,
+                "The spectrum lost the carrier or displayed it at the wrong frequency.");
+    };
+    verifySpectrum(rate, iq ? wideTone : 700);
 
     auto* tci = receiver->tci();
     if (iq) {
@@ -241,7 +252,28 @@ void testCapture(bool iq) {
         tci->service();
         return tci->dialFrequency() == nextDial && tci->tuningRevision() != revision;
     }, "Tuning did not update the stream metadata.");
-    if (iq) require(tci->centerFrequency() == nextDds, "DDS update did not move the I/Q center.");
+    if (iq) {
+        require(tci->centerFrequency() == nextDds, "DDS update did not move the I/Q center.");
+        waitFor([&] {
+            tci->service();
+            return tci->sampleRate() == nextRate;
+        }, "The I/Q rate change was not read.");
+        receiver->updateCaptureSpectrum({nextDds, nextRate});
+        const auto coverage = receiver->band();
+        receiver->configureDecoder({{coverage.low, coverage.high}}, decoderCapacity);
+        waitFor([&] {
+            tci->service();
+            return receiver->poll() && !receiver->spectrumFrames().empty();
+        }, "No spectrum after the I/Q rate changed.");
+        verifySpectrum(nextRate, wideTone);
+        waitFor([&] {
+            tci->service();
+            receiver->poll();
+            const auto channels = receiver->channels();
+            return std::any_of(channels.begin(), channels.end(),
+                               [](const Channel& channel) { return std::abs(channel.hz - wideTone) < 20; });
+        }, "The decoder did not acquire a carrier outside the old 24 kHz span.");
+    }
 
     receiver->stop();
     server.get();

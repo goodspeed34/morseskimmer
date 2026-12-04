@@ -75,11 +75,12 @@ packages include the Simplified Chinese translation.
    recording device on **Audio**.
    **3 kHz Radio** captures mono PCM and analyzes 100–3000 Hz audio tones.
    **SDR I/Q (IF)** captures stereo PCM (left is I, right is Q) and analyzes
-   offsets from −12 to +12 kHz around the receiver center. Leave the center
-   frequency blank on **Radio** to follow the radio's dial through **CAT**, or
+   offsets up to half the capture sample rate on either side of the receiver
+   center. Leave the center frequency blank on **Radio** to follow the radio's
+   dial through **CAT**, or
    enter a fixed center frequency for RF-based features.
    Set **Sample rate** on **Audio** to match your source. The default is
-   48 kHz. SDR I/Q (IF) requires at least 32 kHz to cover the full passband.
+   48 kHz, which covers ±24 kHz in SDR I/Q (IF).
    On Windows, **SDRConsole V3** receives I/Q and center frequency directly
    from the [SDR Console Data Repeater](https://www.sdr-radio.com/data-repeater).
    Keep `MorseSkimmerSdrConsole.dll` beside the executable. Morse Skimmer
@@ -89,13 +90,13 @@ packages include the Simplified Chinese translation.
    Start the radio and Data Repeater in SDR Console, then set
    the repeater host and TCP port in Morse Skimmer. The defaults are
    `127.0.0.1:50050` and local UDP port `50051`. To tune from Morse Skimmer,
-   configure the **CAT** backend separately. The waterfall follows the Data
-   Repeater center frequency.
+   configure the **CAT** backend separately. Capture and the waterfall follow
+   the Data Repeater's sample rate and center frequency.
    **TCI AF (SunSDR2 AF)** decodes the selected receiver’s audio from 100–3000 Hz.
    For CW, match the pitch and sideband to ExpertSDR. TCI reports the dial
    frequency and modulation for RF mapping.
-   **TCI IQ (SunSDR2 IQ)** decodes offsets from −12 to +12 kHz around the DDS
-   center reported by ExpertSDR. The Tune command controls VFO A in both modes.
+   **TCI IQ (SunSDR2 IQ)** uses the actual I/Q sample rate and DDS center
+   reported by ExpertSDR. The Tune command controls VFO A in both modes.
    Enable the TCI server in ExpertSDR and set the host, port, RX1 or RX2, and
    sample rate on **Radio**. The default endpoint is `127.0.0.1:40001`. Start
    the selected receiver in ExpertSDR before starting capture in Morse Skimmer.

@@ -249,13 +249,17 @@ private:
             scalarCount *= 2;
         if (scalarCount % channels || (scalarCount * width != payload && payload != payloadSize)) return;
         const auto frequency = word(1);
-        if (!validRate(frequency)) {
+        if (!(iq ? supportsTciIqCaptureRate(frequency) : validRate(frequency))) {
             failure = "The TCI server sent an unsupported sample rate.";
             return;
         }
         if (rate && static_cast<unsigned>(rate) != frequency) {
-            failure = "The TCI server changed its sample rate. Restart the receiver to use the new rate.";
-            return;
+            if (!iq) {
+                failure = "The TCI server changed its sample rate. Restart the receiver to use the new rate.";
+                return;
+            }
+            samples.clear();
+            ++revision;
         }
         if (iq && !dds) return;
         rate = static_cast<int>(frequency);
@@ -307,7 +311,7 @@ std::size_t TciCapture::read(std::int16_t* output, std::size_t frames) {
     return frames;
 }
 
-std::int64_t TciCapture::centerFrequency() { return session_->dds; }
+std::int64_t TciCapture::centerFrequency() const { return session_->dds; }
 std::int64_t TciCapture::dialFrequency() const { return session_->dial; }
 int TciCapture::sampleRate() const { return session_->rate; }
 const std::string& TciCapture::modulation() const { return session_->modulation; }

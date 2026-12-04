@@ -538,7 +538,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
         const int previous = sampleRate->GetSelection() == wxNOT_FOUND
             ? s.sampleRate : selectableRates.at(sampleRate->GetSelection());
         const auto receiverMode = currentMode();
-        if (isTciMode(receiverMode)) return;
+        if (!isLocalMode(receiverMode)) return;
         const int rate = supportsSampleRate(receiverMode, previous) ? previous : defaultAudioSampleRate;
         selectableRates.clear();
         sampleRate->Clear();
@@ -559,7 +559,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
     const auto showAudioSource = [&] {
         const auto selected = source ? audioSources.at(source->GetSelection()) : AudioSource::Recording;
         const bool localAudio = isLocalMode(currentMode());
-        audio.showRow(sampleRate, !isTciMode(currentMode()));
+        audio.showRow(sampleRate, localAudio);
         audio.showRow(source, localAudio);
         audio.showRow(device, localAudio && selected == AudioSource::Recording);
         audio.showRow(playback, localAudio && selected == AudioSource::Desktop);
@@ -785,7 +785,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
             next.audioSource = source ? audioSources.at(source->GetSelection()) : AudioSource::Recording;
             if (playback) next.playbackId = playbackIds.at(playback->GetSelection());
             if (application) next.playbackApplication = applicationPaths.at(application->GetSelection());
-            if (!isTciMode(next.mode)) next.sampleRate = selectableRates.at(sampleRate->GetSelection());
+            if (isLocalMode(next.mode)) next.sampleRate = selectableRates.at(sampleRate->GetSelection());
             next.tci = {utf8(tciHost->GetValue().Trim().Trim(false)),
                         static_cast<unsigned short>(tciPort->GetValue()), tciReceiver->GetSelection(),
                         tciAfSampleRates.at(tciAfRate->GetSelection()), tciIqSampleRates.at(tciIqRate->GetSelection())};

@@ -65,5 +65,6 @@ CallsDatabase loadMasterCalls(const std::filesystem::path& path);
 bool acceptsCall(ValidationLevel level, const std::string& call, int copies, const CallsDatabase& database);
 int decoderLimit(MiscSettings settings);
 ReceiverBand filterBand(const AppSettings& settings);
+ReceiverBand filterBand(const AppSettings& settings, ReceiverBand coverage);
 std::optional<std::pair<int, int>> cwDecodeRange(ReceiverBand coverage, std::int64_t rfOrigin,
                                                int direction, MiscSettings settings);

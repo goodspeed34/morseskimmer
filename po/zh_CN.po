@@ -265,8 +265,9 @@ msgstr "显示 599"
 msgid "Show a report badge when a signal decodes 599."
 msgstr "信号解码出 599 时显示信号报告标记。"
 
-msgid "Waterfall  |  Audio Hz"
-msgstr "瀑布图  |  音频 Hz"
+#, c-format
+msgid "Waterfall  |  Audio Hz  |  BW %d Hz"
+msgstr "瀑布图  |  音频 Hz  |  带宽 %d Hz"
 
 msgid "Waterfall  |  Offset Hz"
 msgstr "瀑布图  |  频偏 Hz"

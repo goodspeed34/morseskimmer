@@ -43,17 +43,24 @@ inline bool supportsSampleRate(ReceiverMode mode, long rate) {
         return std::find(tciAfSampleRates.begin(), tciAfSampleRates.end(), rate) != tciAfSampleRates.end();
     if (mode == ReceiverMode::TciIq)
         return std::find(tciIqSampleRates.begin(), tciIqSampleRates.end(), rate) != tciIqSampleRates.end();
-    return (isAudioMode(mode) || rate >= 32000) &&
-           std::find(audioSampleRates.begin(), audioSampleRates.end(), rate) != audioSampleRates.end();
+    return std::find(audioSampleRates.begin(), audioSampleRates.end(), rate) != audioSampleRates.end();
 }
 
 struct ReceiverBand {
     int low, high, tick;
+    bool operator!=(const ReceiverBand& other) const {
+        return low != other.low || high != other.high || tick != other.tick;
+    }
 };
 
-constexpr ReceiverBand receiverBand(ReceiverMode mode) {
-    return isAudioMode(mode) ? ReceiverBand{100, 3000, 500}
-                                       : ReceiverBand{-12000, 12000, 4000};
+constexpr ReceiverBand receiverBand(ReceiverMode mode, int bandwidth = defaultAudioSampleRate) {
+    if (isAudioMode(mode)) return {100, 3000, 500};
+    const int half = bandwidth / 2;
+    const int minimumTick = (bandwidth - 1) / 10 + 1;
+    int unit = 1000;
+    while (minimumTick > 5 * unit) unit *= 10;
+    const int tick = minimumTick <= unit ? unit : minimumTick <= 2 * unit ? 2 * unit : 5 * unit;
+    return {-half, half, tick};
 }
 
 struct DecodedCall {
@@ -113,7 +120,9 @@ public:
                AudioSource source = AudioSource::Recording, const std::wstring& playbackId = {},
                int sampleRate = defaultAudioSampleRate, std::unique_ptr<DesktopAudioCapture> stream = {});
     TciCapture* tci() const { return dynamic_cast<TciCapture*>(playback_.get()); }
-    std::int64_t centerFrequency() { return playback_ ? playback_->centerFrequency() : 0; }
+    CaptureSpectrum spectrumInfo() { return playback_ ? playback_->spectrumInfo() : CaptureSpectrum{}; }
+    ReceiverBand band() const { return receiverBand(mode_, sampleRate_); }
+    void updateCaptureSpectrum(CaptureSpectrum info);
     bool configureDecoder(DecodeRange range, int capacity);
     void stop();
     void reset();
@@ -129,8 +138,6 @@ public:
 private:
     static constexpr int defaultFftSize = 4096;
     static constexpr int defaultDisplayHop = 512;
-    static constexpr int maxFftSize = defaultFftSize * tciIqSampleRates.back() / defaultAudioSampleRate;
-    static constexpr int maxDisplayHop = defaultDisplayHop * tciIqSampleRates.back() / defaultAudioSampleRate;
     PaStream* input_ = nullptr;
     std::unique_ptr<DesktopAudioCapture> playback_;
     morsedec_decoder_t* decoder_ = nullptr;
@@ -141,15 +148,14 @@ private:
     int sampleRate_ = defaultAudioSampleRate;
     int fftSize_ = defaultFftSize;
     int displayHop_ = defaultDisplayHop;
-    std::array<float, maxFftSize * 2> fftInput_{};
-    std::array<fftwf_complex, maxFftSize> fftOutput_{};
-    std::array<float, maxFftSize> window_{};
+    std::vector<float> fftInput_, fftOutput_, window_;
     Spectrum spectrum_{};
     InputLevel inputLevel_;
     float inputGain_ = 1.0f;
-    std::array<std::int16_t, maxFftSize * 2> fftHistory_{};
+    std::vector<std::int16_t> sampleBlock_, fftHistory_;
     std::size_t historyCount_ = 0;
     std::vector<Spectrum> frames_;
     bool decoding_ = true;
+    void configureSpectrum(int sampleRate);
     void analyze(const std::int16_t* samples, std::size_t frames, std::size_t channels);
 };

@@ -11,11 +11,20 @@ struct PlaybackDevice {
     std::wstring id, name;
 };
 
+struct CaptureSpectrum {
+    std::int64_t centerHz = 0;
+    int sampleRate = 0;
+
+    bool operator!=(const CaptureSpectrum& other) const {
+        return centerHz != other.centerHz || sampleRate != other.sampleRate;
+    }
+};
+
 class DesktopAudioCapture {
 public:
     virtual ~DesktopAudioCapture() = default;
     virtual std::size_t read(std::int16_t* output, std::size_t frames) = 0;
-    virtual std::int64_t centerFrequency() { return 0; }
+    virtual CaptureSpectrum spectrumInfo() { return {}; }
 };
 
 bool desktopAudioAvailable();

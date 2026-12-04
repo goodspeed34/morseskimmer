@@ -79,7 +79,10 @@ int decoderLimit(MiscSettings settings) {
 }
 
 ReceiverBand filterBand(const AppSettings& settings) {
-    auto band = receiverBand(settings.mode);
+    return filterBand(settings, receiverBand(settings.mode, settings.sampleRate));
+}
+
+ReceiverBand filterBand(const AppSettings& settings, ReceiverBand band) {
     if (isAudioMode(settings.mode) && settings.filterBandwidth > 0) {
         const int half = settings.filterBandwidth / 2;
         band.low = std::max(band.low, settings.pitch - half);
