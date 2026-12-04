@@ -131,10 +131,12 @@ packages include the Simplified Chinese translation.
    frequency in hertz. When a 3 kHz radio is receiving with a network output
    or CW-only decoding enabled, the app also polls CAT for the dial frequency.
    Set the radio's CW pitch and sideband on **Radio** to map audio tones to RF.
-4. Press **F3** to open the separate Band Scope window. Drag the frequency
-   ruler or scroll over the bandmap to pan. Resizing changes the visible
+4. Press **F3** to open the separate Band Scope window. Click the left scroll
+   indicator to jump to a frequency. Right-drag the waterfall, drag the
+   frequency ruler, or scroll over the bandmap to pan. Resizing changes the visible
    frequency and time range while preserving the scales. Open **View →
-   Waterfall Settings** to adjust the palette. **Commands → Blind Mode**
+   Waterfall Settings** to set a fixed frequency scale in Hz per pixel or
+   adjust the palette. **Commands → Blind Mode**
    pauses decoding while leaving the waterfall and scope active.
 
 See the [CW Skimmer comparison](AUDIT.md) for the supported workflows and

@@ -38,6 +38,7 @@ struct BandmapLabelOptions {
     BandmapLabelMode mode = BandmapLabelMode::VerifiedCalls;
     bool showReports = false;
     Receiver::DecodeRange cwSegment{};
+    Receiver::DecodeRange cwDecodeSpan{};
 };
 
 struct BandmapLabelPlacement {

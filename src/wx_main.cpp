@@ -42,6 +42,13 @@
 #endif
 
 namespace {
+constexpr int defaultWaterfallScale = 8;
+constexpr int maxWaterfallScale = 10000;
+constexpr int waterfallTopInset = 2;
+constexpr int waterfallBottomInset = 8;
+constexpr int mainWindowMinWidth = 620;
+constexpr int mainWindowMinHeight = 380;
+
 #ifdef __linux__
 wxString xdgAppDirectory(const wxString& variable, const wxString& fallback) {
     wxString base;
@@ -403,7 +410,7 @@ private:
 class MainWindow final : public wxFrame {
 public:
     MainWindow() : wxFrame(nullptr, wxID_ANY, "Morse Skimmer", wxDefaultPosition, wxSize(900, 590)), timer_(this) {
-        SetMinSize(wxSize(620, 380));
+        SetMinSize(wxSize(mainWindowMinWidth, mainWindowMinHeight));
         loadSettings();
         initializeTranslations(settings_.misc.language);
         SetTitle(_("Morse Skimmer"));
@@ -419,7 +426,7 @@ public:
             display_.paintOverlay(cr, plot_, waterfallBand_, channels_, liveId(), receiver_.running(),
                                   labelOptions(), colors);
         });
-        chart_->SetToolTip(_("Drag or scroll to pan through frequency. Click a signal or callsign label to open its transcript."));
+        chart_->SetToolTip(_("Click the left scroll indicator to jump to a frequency. Right-drag, drag the ruler, or scroll to pan. Click a signal or callsign label to open its transcript."));
         col->Add(chart_, 1, wxEXPAND);
         chart_->Bind(wxEVT_SIZE, [this](wxSizeEvent& e) {
             updateView(e.GetSize().x, e.GetSize().y);
@@ -427,15 +434,20 @@ public:
             e.Skip();
         });
         chart_->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent& e) { clickChart(e); });
-        chart_->Bind(wxEVT_LEFT_UP, [this](wxMouseEvent&) {
-            if (chart_->HasCapture()) chart_->ReleaseMouse();
+        chart_->Bind(wxEVT_RIGHT_DOWN, [this](wxMouseEvent& e) { startPan(e); });
+        const auto stopPan = [this](wxMouseEvent& e) {
+            if (!dragY_ || e.GetButton() != dragButton_) return;
             dragY_.reset();
-        });
+            if (chart_->HasCapture()) chart_->ReleaseMouse();
+        };
+        chart_->Bind(wxEVT_LEFT_UP, stopPan);
+        chart_->Bind(wxEVT_RIGHT_UP, stopPan);
         chart_->Bind(wxEVT_MOUSE_CAPTURE_LOST, [this](wxMouseCaptureLostEvent&) { dragY_.reset(); });
         chart_->Bind(wxEVT_MOTION, [this](wxMouseEvent& e) {
-            if (!dragY_) return;
-            pan(e.GetY() - *dragY_);
+            if (!dragY_ || e.GetY() == *dragY_) return;
+            const int pixels = e.GetY() - *dragY_;
             dragY_ = e.GetY();
+            pan(pixels);
         });
         chart_->Bind(wxEVT_MOUSEWHEEL, [this](wxMouseEvent& e) {
             wheel_ += e.GetWheelRotation();
@@ -521,7 +533,7 @@ private:
         view->AppendCheckItem(Scope, _("Band &Scope\tF3"), _("Show or hide the separate band scope window."));
         view->AppendCheckItem(Calls, _("&Callsigns\tF4"), _("Show or hide the decoded callsign list."));
         view->AppendSeparator();
-        view->Append(Waterfall, _("&Waterfall Settings..."), _("Adjust waterfall brightness, contrast, gamma, and palette."));
+        view->Append(Waterfall, _("&Waterfall Settings..."), _("Adjust the waterfall frequency scale and appearance."));
         view->Append(Setup, _("&Settings..."), _("Configure receiver, audio, radio control, and decoding options."));
         view->AppendCheckItem(AlwaysOnTop, _("Always on &Top"), _("Keep the main window above other windows."));
         auto* commands = new wxMenu;
@@ -577,6 +589,9 @@ private:
         };
         appearance_ = {slider("Brightness"), slider("Contrast"), slider("Gamma"),
                        config_->ReadBool("/Waterfall/Color", true)};
+        waterfallHzPerPixel_ = static_cast<int>(std::clamp(
+            config_->ReadLong("/Waterfall/HzPerPixel", defaultWaterfallScale), 1L,
+            static_cast<long>(maxWaterfallScale)));
     }
 
     bool capturing() const { return receiver_.running() || connectingTci_; }
@@ -736,7 +751,8 @@ private:
         const auto origin = rfOrigin();
         return {filteringLabels_ ? labelMode_ : BandmapLabelMode::RawText, showReports_,
                 origin ? cwDecodeRange(filterBand(settings_, receiverCoverage()), origin, rfDirection(), plan)
-                       : Receiver::DecodeRange{}};
+                       : Receiver::DecodeRange{},
+                settings_.misc.cwOnly ? decoderRange() : Receiver::DecodeRange{}};
     }
 
     void showLabelMenu(wxToolBar& toolbar) {
@@ -801,20 +817,47 @@ private:
         if (waterfallHeading_->GetLabel() != title) waterfallHeading_->SetLabel(title);
         plot_.scaleRight = plot_.right - (showBandmap_ ? bandmapWidth : 0);
         plot_.waterfallRight = plot_.scaleRight - (plot_.rfCenterHz ? 80 : 60);
-        plot_.frequency.top = 2;
-        plot_.frequency.bottom = std::max(2, height - 8);
-        // Fit the full I/Q span in roughly 400 rows at the normal window size.
-        plot_.frequency.hzPerPixel = isAudioMode(settings_.mode) ? 8 : std::max(32, (band.high - band.low - 1) / 400 + 1);
-        const int span = std::max(0, plot_.frequency.bottom - plot_.frequency.top - 1) * plot_.frequency.hzPerPixel;
+        auto& frequency = plot_.frequency;
+        const int centerHz = frequency.hzAt((frequency.top + frequency.bottom - 1) / 2);
+        const bool scaleChanged = frequency.hzPerPixel != waterfallHzPerPixel_;
+        frequency.top = waterfallTopInset;
+        frequency.bottom = std::max(waterfallTopInset, height - waterfallBottomInset);
+        frequency.hzPerPixel = waterfallHzPerPixel_;
+        const int span = std::max(0, frequency.bottom - frequency.top - 1) * frequency.hzPerPixel;
         if (!viewInitialized_) {
             if (isAudioMode(settings_.mode) && settings_.filterBandwidth > 0)
-                plot_.frequency.bottomHz = settings_.pitch - span / 2;
+                frequency.bottomHz = settings_.pitch - span / 2;
             else
-                plot_.frequency.bottomHz = isAudioMode(settings_.mode) ? band.low : -span / 2;
+                frequency.bottomHz = isAudioMode(settings_.mode) ? band.low : -span / 2;
             viewInitialized_ = true;
+        } else if (scaleChanged) {
+            frequency.bottomHz = centerHz - span / 2;
         }
-        plot_.frequency.bottomHz = std::clamp(plot_.frequency.bottomHz, band.low, std::max(band.low, band.high - span));
+        frequency.bottomHz = std::clamp(frequency.bottomHz, band.low, std::max(band.low, band.high - span));
         chart_->setView(plot_, band);
+        if (!heightLimitPending_) {
+            heightLimitPending_ = true;
+            CallAfter([this] {
+                heightLimitPending_ = false;
+                updateHeightLimit();
+            });
+        }
+    }
+
+    void updateHeightLimit() {
+        if (IsIconized() || chart_->GetSize().y <= 0) return;
+        const auto size = GetSize();
+        const int bandwidth = waterfallBand_.high - waterfallBand_.low;
+        const int rows = (bandwidth + waterfallHzPerPixel_ - 1) / waterfallHzPerPixel_ + 1;
+        const int chromeHeight = size.y - chart_->GetSize().y;
+        const int maxHeight = chromeHeight + waterfallTopInset + rows + waterfallBottomInset;
+        if (GetMaxSize().y != maxHeight)
+            SetSizeHints(mainWindowMinWidth, std::min(mainWindowMinHeight, maxHeight),
+                         wxDefaultCoord, maxHeight);
+        if (size.y > maxHeight) {
+            if (IsMaximized()) Maximize(false);
+            SetSize(GetSize().x, maxHeight);
+        }
     }
 
     void pan(int pixels) {
@@ -823,14 +866,36 @@ private:
         chart_->Refresh(false);
     }
 
+    void startPan(const wxMouseEvent& event) {
+        if (dragY_) return;
+        dragButton_ = event.GetButton();
+        dragY_ = event.GetY();
+        chart_->CaptureMouse();
+    }
+
     void clickChart(wxMouseEvent& e) {
+        if (dragY_) return;
         if (wxWindow::FindFocus() == transcriptText_) chart_->SetFocus();
         const auto y = e.GetY();
         const auto x = e.GetX();
-        if (y < plot_.frequency.top || y >= plot_.frequency.bottom || x < plot_.left || x >= plot_.right) return;
+        auto& frequency = plot_.frequency;
+        if (y < frequency.top || y >= frequency.bottom || x < 0 || x >= plot_.right) return;
+        if (x < plot_.left) {
+            const int lastRow = frequency.bottom - 1;
+            const int rows = lastRow - frequency.top;
+            const int bandwidth = waterfallBand_.high - waterfallBand_.low;
+            const int visibleSpan = rows * frequency.hzPerPixel;
+            if (rows > 0 && visibleSpan < bandwidth) {
+                const double position = (y - frequency.top) / static_cast<double>(rows);
+                const int targetHz = waterfallBand_.high - static_cast<int>(std::lround(bandwidth * position));
+                frequency.bottomHz = targetHz - visibleSpan / 2;
+                const auto size = chart_->GetClientSize();
+                updateView(size.x, size.y);
+            }
+            return;
+        }
         if (x >= plot_.waterfallRight && x < plot_.scaleRight) {
-            dragY_ = y;
-            chart_->CaptureMouse();
+            startPan(e);
             return;
         }
         if (x >= plot_.labelLeft() && x < plot_.labelRight()) {
@@ -1225,6 +1290,15 @@ private:
         palette->SetValue(original.color);
         palette->SetToolTip(_("Use the color palette for signal intensity, or a monochrome waterfall."));
         layout->Add(palette, 0, wxALL, 10);
+        auto* scaleRow = new wxBoxSizer(wxHORIZONTAL);
+        auto* scaleLabel = new wxStaticText(&dialog, wxID_ANY, _("Frequency scale (Hz per pixel)"));
+        auto* scale = new wxSpinCtrl(&dialog, wxID_ANY, {}, wxDefaultPosition, wxDefaultSize,
+                                     wxSP_ARROW_KEYS, 1, maxWaterfallScale, waterfallHzPerPixel_);
+        scale->SetName(scaleLabel->GetLabel());
+        scale->SetToolTip(_("Lower values show a narrower frequency range. Drag or scroll to pan."));
+        scaleRow->Add(scaleLabel, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 10);
+        scaleRow->Add(scale, 0, wxALIGN_CENTER_VERTICAL);
+        layout->Add(scaleRow, 0, wxLEFT | wxRIGHT | wxBOTTOM, 10);
         const auto preview = [&](wxCommandEvent&) {
             appearance_ = {brightness->GetValue(), contrast->GetValue(), gamma->GetValue(), palette->GetValue()};
             display_.configure(appearance_);
@@ -1233,8 +1307,8 @@ private:
         for (auto* field : {brightness, contrast, gamma}) field->Bind(wxEVT_SLIDER, preview);
         palette->Bind(wxEVT_CHECKBOX, preview);
         layout->Add(dialog.CreateSeparatedButtonSizer(wxOK | wxCANCEL), 0, wxALL | wxEXPAND, 8);
-        if (auto* button = dialog.FindWindow(wxID_OK)) button->SetToolTip(_("Save the waterfall appearance settings."));
-        if (auto* button = dialog.FindWindow(wxID_CANCEL)) button->SetToolTip(_("Discard appearance changes and close this dialog."));
+        if (auto* button = dialog.FindWindow(wxID_OK)) button->SetToolTip(_("Save the waterfall settings."));
+        if (auto* button = dialog.FindWindow(wxID_CANCEL)) button->SetToolTip(_("Discard changes and close this dialog."));
         dialog.SetSizerAndFit(layout);
         if (dialog.ShowModal() != wxID_OK) {
             appearance_ = original;
@@ -1245,6 +1319,8 @@ private:
         config_->Write("/Waterfall/Contrast", static_cast<long>(appearance_.contrast));
         config_->Write("/Waterfall/Gamma", static_cast<long>(appearance_.gamma));
         config_->Write("/Waterfall/Color", appearance_.color);
+        waterfallHzPerPixel_ = scale->GetValue();
+        config_->Write("/Waterfall/HzPerPixel", static_cast<long>(waterfallHzPerPixel_));
         if (!config_->Flush()) throw std::runtime_error("Could not save waterfall settings.");
     }
 
@@ -1621,6 +1697,8 @@ private:
     CallsDatabase masterCalls_;
     std::map<std::string, std::pair<std::int64_t, unsigned>> loggerStatuses_;
     WaterfallSettings appearance_;
+    int waterfallHzPerPixel_ = defaultWaterfallScale;
+    bool heightLimitPending_ = false;
     wxString dataDir_, message_;
     std::unique_ptr<wxFileConfig> config_;
     wxTimer timer_;
@@ -1646,6 +1724,7 @@ private:
     BandmapLabelMode labelMode_ = BandmapLabelMode::VerifiedCalls;
     bool filteringLabels_ = true, showReports_ = false;
     std::optional<int> dragY_;
+    int dragButton_ = wxMOUSE_BTN_NONE;
     int wheel_ = 0;
     std::vector<Channel> channels_;
     std::optional<Channel> transcript_;

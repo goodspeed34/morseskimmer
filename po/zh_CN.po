@@ -72,8 +72,8 @@ msgstr "显示或隐藏已解码的呼号列表。"
 msgid "&Waterfall Settings..."
 msgstr "瀑布图设置(&W)..."
 
-msgid "Adjust waterfall brightness, contrast, gamma, and palette."
-msgstr "调整瀑布图的亮度、对比度、伽马值和调色板。"
+msgid "Adjust the waterfall frequency scale and appearance."
+msgstr "调整瀑布图的频率刻度和外观。"
 
 msgid "&Settings..."
 msgstr "设置(&S)..."
@@ -214,8 +214,8 @@ msgid "%.3f kHz"
 msgstr "%.3f kHz"
 
 # Main window and signal views
-msgid "Drag or scroll to pan through frequency. Click a signal or callsign label to open its transcript."
-msgstr "拖动或滚动以浏览频率。点击信号或呼号标签可打开其解码文本。"
+msgid "Click the left scroll indicator to jump to a frequency. Right-drag, drag the ruler, or scroll to pan. Click a signal or callsign label to open its transcript."
+msgstr "点击左侧滚动指示条可跳转到相应频率。按住右键拖动、拖动频率刻度或滚动可浏览频率。点击信号或呼号标签可打开其解码文本。"
 
 msgid "Shows the selected signal's frequency, speed, and decoder state."
 msgstr "显示所选信号的频率、速度和解码器状态。"
@@ -360,11 +360,17 @@ msgstr "彩色调色板"
 msgid "Use the color palette for signal intensity, or a monochrome waterfall."
 msgstr "使用彩色调色板显示信号强度，或切换为单色瀑布图。"
 
-msgid "Save the waterfall appearance settings."
-msgstr "保存瀑布图外观设置。"
+msgid "Frequency scale (Hz per pixel)"
+msgstr "频率刻度（Hz/像素）"
 
-msgid "Discard appearance changes and close this dialog."
-msgstr "放弃外观更改并关闭此对话框。"
+msgid "Lower values show a narrower frequency range. Drag or scroll to pan."
+msgstr "数值越小，显示的频率范围越窄。拖动或滚动可平移频率范围。"
+
+msgid "Save the waterfall settings."
+msgstr "保存瀑布图设置。"
+
+msgid "Discard changes and close this dialog."
+msgstr "放弃更改并关闭此对话框。"
 
 msgid "Dial frequency (Hz)"
 msgstr "拨盘频率 (Hz)"

@@ -55,6 +55,39 @@ void verifyCanvasColors(const SignalDisplay& display, ReceiverBand band, Bandmap
     }
 }
 
+void verifyScrollIndicator(const SignalDisplay& display, BandmapLayout layout) {
+    layout.left = 10;
+    const auto band = receiverBand(ReceiverMode::SdrIq, 250000);
+    const auto yTop = layout.frequency.top;
+    const auto yBottom = layout.frequency.bottom - 1;
+    constexpr int x = 5;
+    Canvas lower, upper, full;
+    layout.frequency.bottomHz = band.low;
+    display.paintOverlay(lower.painter.get(), layout, band, {}, 0, true);
+    layout.frequency.bottomHz += band.high - layout.frequency.hzAt(yTop);
+    display.paintOverlay(upper.painter.get(), layout, band, {}, 0, true);
+    check(lower.pixel(x, yTop) == upper.pixel(x, yBottom) &&
+          lower.pixel(x, yBottom) == upper.pixel(x, yTop) &&
+          lower.pixel(x, yTop) != lower.pixel(x, yBottom),
+          "The scroll indicator did not follow the visible frequency range.");
+    Canvas cwOnly;
+    BandmapLabelOptions options;
+    options.cwDecodeSpan = {{0, 62500}};
+    display.paintOverlay(cwOnly.painter.get(), layout, band, {}, 0, true, options);
+    const int quarter = (layout.frequency.bottom - yTop) / 4;
+    constexpr int markerX = 8;
+    check(cwOnly.pixel(markerX, yTop + quarter + 2) != upper.pixel(markerX, yTop + quarter + 2) &&
+          cwOnly.pixel(markerX, yTop + quarter - 2) == upper.pixel(markerX, yTop + quarter - 2) &&
+          cwOnly.pixel(markerX, yTop + 2 * quarter + 2) == upper.pixel(markerX, yTop + 2 * quarter + 2),
+          "The CW decoding marker did not show its position within the full receiver band.");
+    layout.frequency.bottomHz = band.low;
+    layout.frequency.hzPerPixel = 2000;
+    display.paintOverlay(full.painter.get(), layout, band, {}, 0, true);
+    check(full.pixel(x, yTop) == lower.pixel(x, yBottom) &&
+          full.pixel(x, yBottom) == lower.pixel(x, yBottom),
+          "The scroll indicator should fill its track when the entire band is visible.");
+}
+
 void verifyLabels() {
     std::vector<morsedec_character> characters;
     auto append = [&](std::string_view word, morsedec_word_type type, bool lowSnr = false) {
@@ -216,6 +249,7 @@ void verify() {
     verifyScrollingCaption(display, band, compact, true);
     verifyCaptionFont(display, band, compact);
     verifyCanvasColors(display, band, compact);
+    verifyScrollIndicator(display, compact);
     verifyCallsignHighlight(display, band, narrowLabels);
     verifyNearbySignals(display, band, compact);
     const FrequencyView iq{0, 230, -3840, 32};
@@ -225,6 +259,18 @@ void verify() {
     check(expanded.frequency.yAt(800) - expanded.frequency.yAt(1200) == 50, "Resize changed the frequency scale.");
     check(iq.yAt(-3200) - iq.yAt(0) == 100 && iq.hzAt(iq.yAt(-3200)) == -3200,
           "Signed I/Q viewport mapping is incorrect.");
+    auto radio = compact;
+    radio.frequency.bottomHz = -800;
+    radio.rfCenterHz = 14000125;
+    for (const auto radioBand : {receiverBand(ReceiverMode::SdrIq, 3000),
+                                 receiverBand(ReceiverMode::SdrIq, 250000)}) {
+        Canvas ruler;
+        display.paintOverlay(ruler.painter.get(), radio, radioBand, {}, 0, true);
+        const int x = radio.waterfallRight + 5;
+        check(ruler.pixel(x, radio.frequency.yAt(-125)) != 0xf8fafa &&
+              ruler.pixel(x, radio.frequency.yAt(375)) != 0xf8fafa,
+              "Absolute radio ticks should stay 500 Hz apart at the fixed scale.");
+    }
     display.paintOverlay(small.painter.get(), compact, band, channels, 0, true);
     checkFixedWidth(small, "The waterfall frequency ruler is not monospace.");
     Canvas idle;

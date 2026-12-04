@@ -11,6 +11,8 @@
 #endif
 
 namespace {
+constexpr std::uint32_t cwSpanColor = 0x53b88d;
+constexpr std::uint32_t cwScrollMarkerColor = 0x9870d6;
 constexpr std::uint32_t selectedColor = 0xffc167;
 constexpr std::uint32_t normalLabelColor = 0x19363c;
 
@@ -87,6 +89,42 @@ void fill(cairo_t* cr, int left, int top, int right, int bottom, std::uint32_t r
     cairo_fill(cr);
 }
 
+void paintScrollIndicator(cairo_t* cr, int leftMargin, FrequencyView view, ReceiverBand band,
+                          Receiver::DecodeRange cwDecodeSpan, CanvasColors colors) {
+    if (leftMargin < 6 || band.high <= band.low) return;
+    const int height = view.bottom - view.top;
+    const int bandwidth = band.high - band.low;
+    const int visibleSpan = view.hzAt(view.top) - view.bottomHz;
+    const int scrollRange = std::max(0, bandwidth - visibleSpan);
+    const int thumbHeight = scrollRange == 0 ? height :
+        std::clamp(static_cast<int>(std::lround(height * (visibleSpan / static_cast<double>(bandwidth)))),
+                   std::min(8, height), height);
+    const int offset = std::clamp(band.high - view.hzAt(view.top), 0, scrollRange);
+    const int thumbTop = view.top + (scrollRange == 0 ? 0 :
+        static_cast<int>(std::lround((height - thumbHeight) * (offset / static_cast<double>(scrollRange)))));
+    constexpr int trackWidth = 4;
+    const int x = (leftMargin - trackWidth) / 2;
+    color(cr, colors.foreground, 0.18);
+    cairo_rectangle(cr, x, view.top, trackWidth, height);
+    cairo_fill(cr);
+    color(cr, colors.foreground, 0.7);
+    cairo_rectangle(cr, x, thumbTop, trackWidth, thumbHeight);
+    cairo_fill(cr);
+
+    const int markerLeft = x + trackWidth + 1;
+    if (!cwDecodeSpan || markerLeft >= leftMargin) return;
+    const int low = std::max(cwDecodeSpan->first, band.low);
+    const int high = std::min(cwDecodeSpan->second, band.high);
+    if (low >= high) return;
+    const auto trackRow = [&](int hz) {
+        return view.top + static_cast<int>(std::lround(height * ((band.high - hz) / static_cast<double>(bandwidth))));
+    };
+    const int top = std::min(trackRow(high), view.bottom - 1);
+    const int bottom = std::max(trackRow(low), top + 1);
+    fill(cr, markerLeft, top, std::min(markerLeft + 2, leftMargin), bottom,
+         readableAccent(cwScrollMarkerColor, colors, 3));
+}
+
 void text(cairo_t* cr, double x, double y, const std::string& value, std::uint32_t rgb) {
     color(cr, rgb);
     cairo_move_to(cr, x, y);
@@ -95,6 +133,17 @@ void text(cairo_t* cr, double x, double y, const std::string& value, std::uint32
 
 std::string frequency(int hz, bool offset) {
     return (offset && hz > 0 ? "+" : "") + std::to_string(hz);
+}
+
+std::string radioKHz(std::int64_t hz) {
+    const auto magnitude = std::abs(hz);
+    auto label = (hz < 0 ? "-" : "") + std::to_string(magnitude / 1000);
+    if (const auto remainder = magnitude % 1000) {
+        auto fraction = std::to_string(1000 + remainder).substr(1);
+        fraction.erase(fraction.find_last_not_of('0') + 1);
+        label += "." + fraction;
+    }
+    return label;
 }
 
 std::string decodedUtf8(std::wstring_view value) {
@@ -288,23 +337,31 @@ void SignalDisplay::paintOverlay(cairo_t* cr, BandmapLayout layout, ReceiverBand
     const auto view = layout.frequency;
     const int width = layout.waterfallRight - layout.left;
     if (width <= 0 || view.bottom <= view.top) return;
+    paintScrollIndicator(cr, layout.left, view, band, options.cwDecodeSpan, colors);
     fill(cr, layout.waterfallRight, view.top, layout.right, view.bottom, colors.background);
     selectWaterfallFont(cr);
     cairo_set_font_size(cr, 11);
     cairo_set_line_width(cr, 1);
-    const int minor = band.tick / 5;
+    const int minimumTick = view.hzPerPixel * 40;
+    int decade = 1;
+    while (decade * 5 < minimumTick) decade *= 10;
+    const int majorTick = minimumTick <= decade ? decade :
+                          minimumTick <= 2 * decade ? 2 * decade : 5 * decade;
+    const int minorTick = majorTick / 5;
+    const auto low = layout.rfCenterHz + std::max(band.low, view.hzAt(view.bottom - 1));
+    const auto high = layout.rfCenterHz + std::min(band.high, view.hzAt(view.top));
     int lastLabel = view.top - 15;
-    for (int hz = band.high - band.high % minor; hz >= band.low; hz -= minor) {
+    for (auto tick = high - (high % minorTick + minorTick) % minorTick; tick >= low; tick -= minorTick) {
+        const int hz = static_cast<int>(tick - layout.rfCenterHz);
         const int y = view.yAt(hz);
-        if (y < view.top || y >= view.bottom) continue;
-        const bool major = hz % band.tick == 0;
+        const bool major = tick % majorTick == 0;
         color(cr, colors.foreground, major ? 0.6 : 0.35);
         cairo_move_to(cr, layout.waterfallRight, y + 0.5);
         cairo_line_to(cr, layout.waterfallRight + (major ? 7 : 4), y + 0.5);
         cairo_stroke(cr);
         const int baseline = std::clamp(y + 4, view.top + 9, std::max(view.top + 9, view.bottom - 3));
         if (major && baseline - lastLabel >= 15) {
-            const auto label = layout.rfCenterHz ? std::to_string(std::llround((layout.rfCenterHz + hz) / 1000.0))
+            const auto label = layout.rfCenterHz ? radioKHz(tick)
                                                  : frequency(hz, band.low < 0);
             text(cr, layout.waterfallRight + 10, baseline, label, colors.foreground);
             lastLabel = baseline;
@@ -314,7 +371,7 @@ void SignalDisplay::paintOverlay(cairo_t* cr, BandmapLayout layout, ReceiverBand
         const int top = std::max(view.top, view.yAt(options.cwSegment->second));
         const int bottom = std::min(view.bottom, view.yAt(options.cwSegment->first) + 1);
         if (top < bottom)
-            fill(cr, layout.scaleRight - 3, top, layout.scaleRight, bottom, readableAccent(0x53b88d, colors, 3));
+            fill(cr, layout.scaleRight - 3, top, layout.scaleRight, bottom, readableAccent(cwSpanColor, colors, 3));
     }
 
     const auto chosen = std::find_if(channels.begin(), channels.end(),
