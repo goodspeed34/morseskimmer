@@ -347,7 +347,7 @@ void SignalDisplay::paintOverlay(cairo_t* cr, BandmapLayout layout, ReceiverBand
                           BandmapLabelOptions options, CanvasColors colors) const {
     const auto view = layout.frequency;
     const int width = layout.waterfallRight - layout.left;
-    if (width <= 0 || view.bottom <= view.top) return;
+    if (layout.right <= layout.waterfallRight || view.bottom <= view.top) return;
     paintScrollIndicator(cr, layout.left, view, band, options.cwDecodeSpan, colors);
     fill(cr, layout.waterfallRight, view.top, layout.right, view.bottom, colors.background);
     selectWaterfallFont(cr);
@@ -445,7 +445,7 @@ void SignalDisplay::paintOverlay(cairo_t* cr, BandmapLayout layout, ReceiverBand
         }
         cairo_restore(cr);
     }
-    if (!running && !captured_) {
+    if (width > 0 && !running && !captured_) {
         const std::string message = "START THE RECEIVER TO VIEW LIVE SIGNALS";
         constexpr double fontSize = 22;
         cairo_set_font_size(cr, fontSize);

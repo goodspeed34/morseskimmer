@@ -137,7 +137,7 @@ void importLegacyFile(const wxString& source, const wxString& destination) {
 
 enum Action {
     Capture = wxID_HIGHEST + 1, Scope, Calls, Blind, Waterfall, Setup, ReadDial, Tune,
-    Clear, Collapse, Bandmap, AlwaysOnTop, DataFolder, EmailAuthor, Website, SourceCode, Licenses,
+    Clear, Collapse, Bandmap, Spectrogram, TranscriptView, AlwaysOnTop, DataFolder, EmailAuthor, Website, SourceCode, Licenses,
     FilterLabels, LabelMenu, DeleteLabels, VerifiedLabels, AllLabels, RawLabels, Show599,
     LanguageSystem, LanguageEnglish, LanguageChinese
 };
@@ -595,6 +595,8 @@ private:
         file->Append(wxID_EXIT, _("E&xit"), _("Close Morse Skimmer."));
         auto* view = new wxMenu;
         view->AppendCheckItem(Bandmap, _("&Bandmap"), _("Show or hide callsign labels beside the waterfall."));
+        view->AppendCheckItem(Spectrogram, _("S&pectrogram"), _("Show or hide the spectrogram."));
+        view->AppendCheckItem(TranscriptView, _("&Transcript"), _("Show or hide the transcript pane."));
         view->AppendCheckItem(Scope, _("Band &Scope\tF3"), _("Show or hide the separate band scope window."));
         view->AppendCheckItem(Calls, _("&Callsigns\tF4"), _("Show or hide the decoded callsign list."));
         view->AppendSeparator();
@@ -730,8 +732,10 @@ private:
         SetStatusText(network_.listening() ? wxString::Format(_("Telnet users %zu"), network_.users()) : "", 3);
         for (const auto& item : {std::pair{Capture, capturing()}, std::pair{Scope, visible(scope_)},
                                  std::pair{Calls, visible(calls_)}, std::pair{Blind, blind_},
-                                 std::pair{Bandmap, showBandmap_}, std::pair{AlwaysOnTop, onTop_}})
+                                 std::pair{Bandmap, showBandmap_}, std::pair{Spectrogram, showSpectrogram_},
+                                 std::pair{TranscriptView, showTranscript_}, std::pair{AlwaysOnTop, onTop_}})
             GetMenuBar()->Check(item.first, item.second);
+        GetMenuBar()->Enable(TranscriptView, showBandmap_ || showSpectrogram_);
         GetMenuBar()->Check(LanguageSystem, settings_.misc.language == "system");
         GetMenuBar()->Check(LanguageEnglish, settings_.misc.language == "en");
         GetMenuBar()->Check(LanguageChinese, settings_.misc.language == "zh_CN");
@@ -857,6 +861,20 @@ private:
         return followVfo_ ? pinnedOffset() : std::nullopt;
     }
 
+    void updatePaneVisibility() {
+        const bool showChart = showBandmap_ || showSpectrogram_;
+        if (!showChart) showTranscript_ = true;
+        auto* body = chart_->GetParent();
+        auto* layout = body->GetSizer();
+        waterfallHeading_->Show(showSpectrogram_);
+        bandmapHeading_->Show(showBandmap_);
+        layout->Show(chart_, showChart);
+        layout->GetItem(transcriptPane_)->SetProportion(showChart ? 0 : 1);
+        layout->Show(transcriptPane_, showTranscript_);
+        body->Layout();
+        if (!showChart) updateHeightLimit();
+    }
+
     void updateView(int width, int height) {
         const auto band = receiverCoverage();
         if (band != waterfallBand_) {
@@ -885,8 +903,10 @@ private:
             }
         }
         if (waterfallHeading_->GetLabel() != title) waterfallHeading_->SetLabel(title);
-        plot_.scaleRight = plot_.right - (showBandmap_ ? bandmapWidth : 0);
-        plot_.waterfallRight = plot_.scaleRight - (plot_.rfCenterHz ? 80 : 60);
+        const int rulerWidth = plot_.rfCenterHz ? 80 : 60;
+        plot_.scaleRight = showSpectrogram_ ? plot_.right - (showBandmap_ ? bandmapWidth : 0)
+                                           : plot_.left + rulerWidth;
+        plot_.waterfallRight = plot_.scaleRight - rulerWidth;
         auto& frequency = plot_.frequency;
         const int centerHz = frequency.hzAt((frequency.top + frequency.bottom - 1) / 2);
         const bool scaleChanged = frequency.hzPerPixel != waterfallHzPerPixel_;
@@ -917,6 +937,11 @@ private:
     }
 
     void updateHeightLimit() {
+        if (!chart_->IsShown()) {
+            if (GetMaxSize().y != wxDefaultCoord || GetMinSize().y != mainWindowMinHeight)
+                SetSizeHints(mainWindowMinWidth, mainWindowMinHeight);
+            return;
+        }
         if (IsIconized() || chart_->GetSize().y <= 0) return;
         const auto size = GetSize();
         const int bandwidth = waterfallBand_.high - waterfallBand_.low;
@@ -1230,6 +1255,11 @@ private:
         updateQsyControls();
         updateTranscript(true);
         if (transcript_ && reveal) {
+            if (!showTranscript_) {
+                showTranscript_ = true;
+                updatePaneVisibility();
+                status();
+            }
             const auto y = plot_.frequency.yAt(transcript_->hz);
             if (y < plot_.frequency.top || y >= plot_.frequency.bottom)
                 pan(plot_.frequency.bottom - 1 - (plot_.frequency.bottom - plot_.frequency.top) / 2 -
@@ -1891,8 +1921,15 @@ private:
             case Calls: toggleTool(action); return;
             case Bandmap:
                 showBandmap_ = !showBandmap_;
-                bandmapHeading_->Show(showBandmap_);
-                bandmapHeading_->GetParent()->Layout();
+                updatePaneVisibility();
+                break;
+            case Spectrogram:
+                showSpectrogram_ = !showSpectrogram_;
+                updatePaneVisibility();
+                break;
+            case TranscriptView:
+                showTranscript_ = !showTranscript_;
+                updatePaneVisibility();
                 break;
             case AlwaysOnTop:
                 onTop_ = !onTop_;
@@ -1934,7 +1971,9 @@ private:
             case Collapse:
                 if (followVfo_) setVfoFollow(false);
                 select(0);
-                return;
+                showTranscript_ = false;
+                updatePaneVisibility();
+                break;
             case Setup: if (!settingsOpen_ && (!pending_.valid() || automaticRead_)) setup(); break;
             case Waterfall: waterfallSettings(); break;
             case ReadDial: request(0); break;
@@ -2153,7 +2192,8 @@ private:
     bool followVfo_ = false;
     wxButton* transcriptQsyButton_ = nullptr;
     wxTextCtrl* transcriptText_ = nullptr;
-    bool showBandmap_ = true, onTop_ = false, blind_ = false, viewInitialized_ = false, transcriptLive_ = false;
+    bool showBandmap_ = true, showSpectrogram_ = true, showTranscript_ = true;
+    bool onTop_ = false, blind_ = false, viewInitialized_ = false, transcriptLive_ = false;
     BandmapLayout plot_;
     std::optional<int> viewedVfoOffset_;
     ReceiverBand waterfallBand_ = receiverBand(ReceiverMode::Audio);

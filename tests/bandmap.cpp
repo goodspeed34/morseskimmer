@@ -339,6 +339,15 @@ void verify() {
     check(small.pixel(333, f.yAt(1000)) != small.pixel(333, f.yAt(1000) + 2),
           "The major ruler tick is missing.");
     check(small.pixel(402, f.yAt(800)) == 0x677783, "Paused state uses the wrong marker.");
+    Canvas bandmapOnly;
+    auto noSpectrogram = compact;
+    noSpectrogram.waterfallRight = noSpectrogram.left;
+    noSpectrogram.scaleRight = noSpectrogram.left + 60;
+    display.paintOverlay(bandmapOnly.painter.get(), noSpectrogram, band, channels, 1, false);
+    check(bandmapOnly.pixel(noSpectrogram.scaleRight + 12, f.yAt(800)) == 0x677783,
+          "The bandmap marker vanished when the spectrogram was hidden.");
+    check(bandmapOnly.pixel(noSpectrogram.left + 3, f.yAt(1000)) != CanvasColors{}.background,
+          "The bandmap lost the frequency ruler when the spectrogram was hidden.");
     check(large.pixel(572, expanded.frequency.yAt(800)) == 0x677783, "Resize moved the decoder off its frequency row.");
     check(small.pixel(402, f.yAt(1200)) == 0x008365, "Decoding state uses the wrong marker.");
     check(small.pixel(402, f.yAt(1500)) == 0x77549e, "Locked pause uses the wrong marker.");

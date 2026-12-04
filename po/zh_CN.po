@@ -60,6 +60,18 @@ msgstr "波段图(&B)"
 msgid "Show or hide callsign labels beside the waterfall."
 msgstr "显示或隐藏瀑布图旁的呼号标签。"
 
+msgid "S&pectrogram"
+msgstr "频谱瀑布图(&P)"
+
+msgid "Show or hide the spectrogram."
+msgstr "显示或隐藏频谱瀑布图。"
+
+msgid "&Transcript"
+msgstr "解码文本(&T)"
+
+msgid "Show or hide the transcript pane."
+msgstr "显示或隐藏解码文本窗格。"
+
 msgid "Band &Scope\tF3"
 msgstr "波段示波器(&S)\tF3"
 

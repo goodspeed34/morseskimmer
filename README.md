@@ -143,6 +143,10 @@ packages include the Simplified Chinese translation.
    adjust the palette. **Commands → Blind Mode**
    pauses decoding while leaving the waterfall and scope active.
 
+Use **View → Spectrogram**, **View → Bandmap**, and **View → Transcript**
+to choose the panes you want. Hide the spectrogram and bandmap to give the
+transcript the full main content area.
+
 To follow a frequency through a CW exchange, open a signal transcript and click
 **Pin frequency**, or Shift-click the desired frequency in the waterfall.
 The transcript stays open during quiet gaps and can follow an unambiguous
