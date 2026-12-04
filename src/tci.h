@@ -11,13 +11,18 @@ inline constexpr bool supportsTciIqCaptureRate(unsigned rate) {
     return rate >= 8000 && rate <= static_cast<unsigned>(tciIqSampleRates.back());
 }
 
-struct TciSettings {
+struct TciEndpoint {
     std::string host = "127.0.0.1";
     unsigned short port = 40001;
+};
+
+struct TciSettings : TciEndpoint {
     int receiver = 0;
     int afSampleRate = tciAfSampleRates.back();
     int iqSampleRate = tciIqSampleRates.front();
 };
+
+class TciSession;
 
 class TciCapture final : public DesktopAudioCapture {
 public:
@@ -36,6 +41,18 @@ public:
     void sendSpot(const std::string& call, std::int64_t hz, int snr, int wpm, bool cq, bool de);
 
 private:
-    class Session;
-    std::unique_ptr<Session> session_;
+    std::unique_ptr<TciSession> session_;
+};
+
+class TciSpotClient {
+public:
+    explicit TciSpotClient(const TciEndpoint& endpoint);
+    ~TciSpotClient();
+
+    void service();
+    bool ready() const;
+    void sendSpot(const std::string& call, std::int64_t hz, int snr, int wpm, bool cq, bool de);
+
+private:
+    std::unique_ptr<TciSession> session_;
 };

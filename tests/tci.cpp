@@ -30,9 +30,12 @@ void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 
+enum class SpotTest { None, ConnectOnly, Send };
+
 class MockTci {
 public:
-    MockTci(unsigned short port, bool test) : scripted(test), listener(io, {net::ip::address_v4::loopback(), port}) {}
+    MockTci(unsigned short port, bool test, SpotTest spotMode = SpotTest::None)
+        : scripted(test), spotMode(spotMode), listener(io, {net::ip::address_v4::loopback(), port}) {}
     unsigned short port() const { return listener.local_endpoint().port(); }
 
     void serveOne() {
@@ -47,8 +50,8 @@ public:
         io.run();
         socket.reset();
         if (scripted) {
-            require(stopped, "Client did not send the selected stream stop command.");
-            require(gotSpot, "Client did not send a spot over TCI.");
+            if (spotMode == SpotTest::None) require(stopped, "Client did not send the selected stream stop command.");
+            require(gotSpot == (spotMode != SpotTest::ConnectOnly), "Unexpected TCI spot delivery.");
         }
     }
 
@@ -77,6 +80,8 @@ private:
         const auto colon = command.find(':');
         const auto name = command.substr(0, colon);
         const auto args = command.substr(colon + 1, command.size() - colon - 2);
+        if (spotMode != SpotTest::None)
+            require(spotMode == SpotTest::Send && name == "SPOT", "A spots-only connection sent an unexpected command.");
         if (name == "VFO") {
             if (const auto split = args.find(',', 2); split != std::string::npos) {
                 dial = std::stoi(args.substr(split + 1));
@@ -183,6 +188,7 @@ private:
     }
 
     const bool scripted;
+    const SpotTest spotMode;
     net::io_context io;
     tcp::acceptor listener;
     net::steady_timer timer{io};
@@ -308,6 +314,21 @@ void testCapture(bool iq) {
     receiver->stop();
     server.get();
 }
+
+void testSpotEndpoint(SpotTest spotMode) {
+    MockTci mock(0, true, spotMode);
+    auto server = std::async(std::launch::async, [&] { mock.serveOne(); });
+    {
+        TciSpotClient client({"127.0.0.1", mock.port()});
+        require(!client.ready(), "The spot endpoint reported ready before connecting.");
+        if (spotMode == SpotTest::Send) client.sendSpot("W1AW/4", 14030123, 18, 24, true, false);
+        waitFor([&] {
+            client.service();
+            return client.ready();
+        }, "The TCI spot server did not become ready.");
+    }
+    server.get();
+}
 }
 
 int main(int argc, char** argv) {
@@ -321,6 +342,8 @@ int main(int argc, char** argv) {
         }
         testCapture(false);
         testCapture(true);
+        testSpotEndpoint(SpotTest::ConnectOnly);
+        testSpotEndpoint(SpotTest::Send);
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

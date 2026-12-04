@@ -24,6 +24,8 @@ struct NetworkSettings {
     std::string spectrumName = "Morse Skimmer", destination = "127.0.0.1";
     int destinationPort = 13064;
     bool tciSpots = false;
+    bool reuseTciForSpots = true;
+    TciEndpoint tciSpotEndpoint;
 };
 
 enum class ValidationLevel { Minimal, Normal, Aggressive, Paranoid };

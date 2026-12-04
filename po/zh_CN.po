@@ -792,8 +792,39 @@ msgstr "报点输出"
 msgid "Send spots directly over TCI"
 msgstr "通过 TCI 直接发送报点"
 
-msgid "Show decoded CW callsigns on the radio's panorama using the active TCI AF or I/Q connection."
-msgstr "通过当前的 TCI AF 或 I/Q 连接，在电台的全景频谱上显示解码出的 CW 呼号。"
+msgid "Show decoded CW callsigns on a TCI server's panorama."
+msgstr "在 TCI 服务器的全景频谱上显示解码出的 CW 呼号。"
+
+msgid "Use receiver's TCI connection"
+msgstr "使用接收机的 TCI 连接"
+
+msgid "Use the active TCI receiver connection for spots. Clear this to enter a different host and port."
+msgstr "使用当前接收机的 TCI 连接发送报点。取消勾选可输入其他主机和端口。"
+
+msgid "TCI spot endpoint"
+msgstr "TCI 报点地址"
+
+msgid "Test connection"
+msgstr "测试连接"
+
+msgid "Connecting to the TCI server..."
+msgstr "正在连接 TCI 服务器..."
+
+msgid "The TCI server is ready."
+msgstr "TCI 服务器已就绪。"
+
+msgid "Enter the TCI spot server host."
+msgstr "请输入 TCI 报点服务器的主机。"
+
+msgid "Enter a TCI host name or IP address and port."
+msgstr "请输入 TCI 主机名或 IP 地址及端口。"
+
+msgid "The TCI spot server did not send a ready message."
+msgstr "TCI 报点服务器未发送就绪消息。"
+
+#, c-format
+msgid "TCI spots: %s"
+msgstr "TCI 报点：%s"
 
 msgid "Enable SKIMMER commands"
 msgstr "启用 SKIMMER 命令"

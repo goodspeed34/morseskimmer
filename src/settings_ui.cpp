@@ -130,7 +130,8 @@ const std::map<wxString, wxString>& tooltips() {
         {"Require a password", "Require Telnet clients to enter the password below when they connect."},
         {"Password", "Set the password required for Telnet connections."},
         {"Send only CQ spots", "Send only decoded spots marked as CQ calls."},
-        {"Send spots directly over TCI", "Show decoded CW callsigns on the radio's panorama using the active TCI AF or I/Q connection."},
+        {"Send spots directly over TCI", "Show decoded CW callsigns on a TCI server's panorama."},
+        {"Use receiver's TCI connection", "Use the active TCI receiver connection for spots. Clear this to enter a different host and port."},
         {"Enable SKIMMER commands", "Allow authorized Telnet clients to control the receiver."},
         {"Restrict commands to one callsign", "Accept SKIMMER commands only from the callsign entered below."},
         {"Authorized callsign", "Enter the only callsign allowed to send SKIMMER commands."},
@@ -297,6 +298,9 @@ AppSettings readAppSettings(const wxConfigBase& c) {
     n.password = string("/Network/Password", "");
     n.cqOnly = c.ReadBool("/Network/CQOnly", false);
     n.tciSpots = c.ReadBool("/Network/TCISpots", false);
+    n.reuseTciForSpots = c.ReadBool("/Network/TCISpotUseReceiver", n.reuseTciForSpots);
+    n.tciSpotEndpoint.host = string("/Network/TCISpotHost", n.tciSpotEndpoint.host);
+    n.tciSpotEndpoint.port = integer("/Network/TCISpotPort", n.tciSpotEndpoint.port, 1, 65535);
     n.commands = c.ReadBool("/Network/Commands", false);
     n.restrictUser = c.ReadBool("/Network/RestrictUser", false);
     n.commandUser = string("/Network/CommandUser", "");
@@ -360,6 +364,9 @@ void writeAppSettings(wxConfigBase& c, const AppSettings& s) {
     string("/Network/Password", n.password);
     c.Write("/Network/CQOnly", n.cqOnly);
     c.Write("/Network/TCISpots", n.tciSpots);
+    c.Write("/Network/TCISpotUseReceiver", n.reuseTciForSpots);
+    c.Write("/Network/TCISpotHost", wxString::FromUTF8(n.tciSpotEndpoint.host));
+    c.Write("/Network/TCISpotPort", static_cast<long>(n.tciSpotEndpoint.port));
     c.Write("/Network/Commands", n.commands);
     c.Write("/Network/RestrictUser", n.restrictUser);
     string("/Network/CommandUser", n.commandUser);
@@ -690,6 +697,50 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
     auto* commandUser = net.text("Authorized callsign", wxString::FromUTF8(n.commandUser), 19);
     net.section("Spot output");
     auto* tciSpots = net.check("Send spots directly over TCI", n.tciSpots);
+    auto* reuseTci = net.check("Use receiver's TCI connection", n.reuseTciForSpots);
+    auto* spotEndpointRow = new wxPanel(net.parent());
+    auto* spotEndpointLayout = new wxBoxSizer(wxHORIZONTAL);
+    auto* spotHost = new wxTextCtrl(spotEndpointRow, wxID_ANY, wxString::FromUTF8(n.tciSpotEndpoint.host));
+    spotHost->SetMaxLength(255);
+    spotHost->SetToolTip(tooltipFor("TCI host"));
+    auto* spotPort = new wxSpinCtrl(spotEndpointRow, wxID_ANY, {}, wxDefaultPosition, wxDefaultSize,
+                                    wxSP_ARROW_KEYS, 1, 65535, n.tciSpotEndpoint.port);
+    spotPort->SetToolTip(tooltipFor("TCI port"));
+    auto* testSpotEndpoint = new wxButton(spotEndpointRow, wxID_ANY, _("Test connection"));
+    spotEndpointLayout->Add(spotHost, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, net.window->FromDIP(6));
+    spotEndpointLayout->Add(spotPort, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, net.window->FromDIP(6));
+    spotEndpointLayout->Add(testSpotEndpoint, 0, wxALIGN_CENTER_VERTICAL);
+    spotEndpointRow->SetSizer(spotEndpointLayout);
+    net.row("TCI spot endpoint", spotEndpointRow, false);
+    const auto readSpotEndpoint = [&] {
+        return TciEndpoint{utf8(spotHost->GetValue().Trim().Trim(false)), static_cast<unsigned short>(spotPort->GetValue())};
+    };
+    testSpotEndpoint->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) {
+        const auto endpoint = reuseTci->GetValue()
+            ? TciEndpoint{utf8(tciHost->GetValue().Trim().Trim(false)), static_cast<unsigned short>(tciPort->GetValue())}
+            : readSpotEndpoint();
+        try {
+            {
+                wxProgressDialog progress(_("Test connection"), _("Connecting to the TCI server..."), 100, &dialog,
+                                          wxPD_APP_MODAL);
+                auto pending = std::async(std::launch::async, [endpoint] {
+                    TciSpotClient client(endpoint);
+                    do {
+                        client.service();
+                        if (client.ready()) return;
+                        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+                    } while (true);
+                });
+                while (pending.wait_for(std::chrono::milliseconds(50)) != std::future_status::ready)
+                    progress.Pulse();
+                pending.get();
+            }
+            wxMessageBox(_("The TCI server is ready."), _("Test connection"), wxOK | messageIcon(wxICON_INFORMATION), &dialog);
+        } catch (const std::exception& error) {
+            wxMessageBox(wxGetTranslation(wxString::FromUTF8(error.what())), _("Test connection"),
+                         wxOK | messageIcon(wxICON_WARNING), &dialog);
+        }
+    });
     auto* cqOnly = net.check("Send only CQ spots", n.cqOnly);
     net.section("UDP spectrum");
     auto* spectrum = net.check("Send spectrum data to N1MM Logger+", n.spectrum);
@@ -703,6 +754,8 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
         requirePassword->Enable(enabled);
         password->Enable(enabled && requirePassword->GetValue());
         cqOnly->Enable(enabled || tciSpots->GetValue());
+        spotHost->Enable(!reuseTci->GetValue());
+        spotPort->Enable(!reuseTci->GetValue());
         commands->Enable(enabled);
         restrictUser->Enable(enabled && commands->GetValue());
         commandUser->Enable(enabled && commands->GetValue() && restrictUser->GetValue());
@@ -710,7 +763,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
         destination->Enable(spectrum->GetValue());
         udpPort->Enable(spectrum->GetValue());
     };
-    for (auto* check : {telnet, requirePassword, commands, restrictUser, spectrum, tciSpots})
+    for (auto* check : {telnet, requirePassword, commands, restrictUser, spectrum, tciSpots, reuseTci})
         check->Bind(wxEVT_CHECKBOX, [&](wxCommandEvent&) { enableNetwork(); });
     enableNetwork();
 
@@ -796,8 +849,8 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
             if (playback) next.playbackId = playbackIds.at(playback->GetSelection());
             if (application) next.playbackApplication = applicationPaths.at(application->GetSelection());
             if (isLocalMode(next.mode)) next.sampleRate = selectableRates.at(sampleRate->GetSelection());
-            next.tci = {utf8(tciHost->GetValue().Trim().Trim(false)),
-                        static_cast<unsigned short>(tciPort->GetValue()), tciReceiver->GetSelection(),
+            next.tci = {{utf8(tciHost->GetValue().Trim().Trim(false)), static_cast<unsigned short>(tciPort->GetValue())},
+                        tciReceiver->GetSelection(),
                         tciAfSampleRates.at(tciAfRate->GetSelection()), tciIqSampleRates.at(tciIqRate->GetSelection())};
             if (isTciMode(next.mode) && next.tci.host.empty()) {
                 book->SetSelection(0);
@@ -856,7 +909,13 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
                             utf8(address->GetValue().Trim().Trim(false)), utf8(password->GetValue()),
                             normalizeCall(utf8(commandUser->GetValue())), spectrum->GetValue(),
                             utf8(sourceName->GetValue().Trim().Trim(false)),
-                            utf8(destination->GetValue().Trim().Trim(false)), udpPort->GetValue(), tciSpots->GetValue()};
+                            utf8(destination->GetValue().Trim().Trim(false)), udpPort->GetValue(), tciSpots->GetValue(),
+                            reuseTci->GetValue(), readSpotEndpoint()};
+            if (next.network.tciSpots && !next.network.reuseTciForSpots && next.network.tciSpotEndpoint.host.empty()) {
+                book->SetSelection(book->FindPage(net.window));
+                spotHost->SetFocus();
+                throw std::runtime_error("Enter the TCI spot server host.");
+            }
             next.calls = {static_cast<ValidationLevel>(validation->GetSelection()),
                           database->GetPath().ToStdWstring(), colors->GetSelection() == 1, hold->GetValue()};
             apply(std::move(next));

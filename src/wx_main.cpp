@@ -48,7 +48,6 @@ constexpr int maxWaterfallScale = 10000;
 constexpr int waterfallTopInset = 2;
 constexpr int waterfallBottomInset = 8;
 constexpr int mainWindowMinWidth = 620;
-constexpr int mainWindowMinHeight = 380;
 constexpr int transcriptPinToleranceHz = 50;
 constexpr int callsignMatchToleranceHz = 50;
 
@@ -459,7 +458,7 @@ private:
 class MainWindow final : public wxFrame {
 public:
     MainWindow() : wxFrame(nullptr, wxID_ANY, "Morse Skimmer", wxDefaultPosition, wxSize(900, 590)), timer_(this) {
-        SetMinSize(wxSize(mainWindowMinWidth, mainWindowMinHeight));
+        SetMinSize(wxSize(mainWindowMinWidth, wxDefaultCoord));
         loadSettings();
         initializeTranslations(settings_.misc.language);
         SetTitle(_("Morse Skimmer"));
@@ -475,6 +474,7 @@ public:
             display_.paintOverlay(cr, plot_, waterfallBand_, channels_, liveId(), receiver_.running(),
                                   labelOptions(), colors);
         });
+        chart_->SetMinSize(wxSize(wxDefaultCoord, FromDIP(36)));
         chart_->SetToolTip(_("Click the left scroll indicator to jump to a frequency. Right-drag, drag the ruler, or scroll to pan. Click a signal to open its transcript, or Shift-click to pin a frequency."));
         col->Add(chart_, 1, wxEXPAND);
         chart_->Bind(wxEVT_SIZE, [this](wxSizeEvent& e) {
@@ -529,9 +529,10 @@ public:
         transcriptLayout->Add(transcriptHeader, 0, wxEXPAND | wxBOTTOM, 4);
         transcriptDetails_ = new wxStaticText(transcriptPane_, wxID_ANY, "");
         transcriptLayout->Add(transcriptDetails_, 0, wxEXPAND | wxBOTTOM, 4);
-        transcriptText_ = new wxTextCtrl(transcriptPane_, wxID_ANY, {}, wxDefaultPosition, wxSize(-1, 66),
+        transcriptText_ = new wxTextCtrl(transcriptPane_, wxID_ANY, {}, wxDefaultPosition, wxDefaultSize,
                                         wxTE_MULTILINE | wxTE_READONLY | wxTE_RICH2);
         transcriptText_->SetFont(wxFontInfo(11).Family(wxFONTFAMILY_TELETYPE));
+        transcriptText_->SetMinSize(wxSize(wxDefaultCoord, 2 * transcriptText_->GetCharHeight() + FromDIP(8)));
         transcriptText_->SetToolTip(_("Live decoded text for the selected signal. Focus this text to hold a readable snapshot."));
         transcriptText_->Bind(wxEVT_MOUSEWHEEL, [this](wxMouseEvent& e) {
             transcriptText_->SetFocus();
@@ -716,7 +717,45 @@ private:
     void stop() {
         connectingTci_.reset();
         receiver_.stop();
+        resetTciSpotConnection();
         inputMeter_->update({}, false);
+    }
+
+    void resetTciSpotConnection() {
+        spotTci_.reset();
+        nextTciSpotConnect_ = {};
+        tciSpotError_.clear();
+    }
+
+    void serviceTciSpotConnection(std::chrono::steady_clock::time_point now) {
+        const auto& spots = settings_.network;
+        if (!spots.tciSpots || spots.reuseTciForSpots || !receiver_.running()) {
+            if (spotTci_ || !tciSpotError_.empty()) {
+                resetTciSpotConnection();
+                status();
+            }
+            return;
+        }
+        try {
+            if (!spotTci_ && now >= nextTciSpotConnect_)
+                spotTci_ = std::make_unique<TciSpotClient>(spots.tciSpotEndpoint);
+            if (spotTci_) {
+                spotTci_->service();
+                if (spotTci_->ready() && !tciSpotError_.empty()) {
+                    tciSpotError_.clear();
+                    status();
+                }
+            }
+        } catch (const std::exception& error) {
+            spotTci_.reset();
+            nextTciSpotConnect_ = now + std::chrono::seconds(5);
+            const auto reason = wxGetTranslation(wxString::FromUTF8(error.what()));
+            const auto notice = wxString::Format(_("TCI spots: %s"), reason);
+            if (notice != tciSpotError_) {
+                tciSpotError_ = notice;
+                status();
+            }
+        }
     }
 
     void status() {
@@ -730,7 +769,7 @@ private:
         wxString radio = radioName(settings_.radio.backend);
         if (console) radio = "SDRConsole V3";
         else if (tciMode) radio = settings_.mode == ReceiverMode::TciAf ? _("TCI AF") : _("TCI IQ");
-        SetStatusText(message_.empty() ? radio : message_, 2);
+        SetStatusText(!tciSpotError_.empty() ? tciSpotError_ : (message_.empty() ? radio : message_), 2);
         SetStatusText(network_.listening() ? wxString::Format(_("Telnet users %zu"), network_.users()) : "", 3);
         for (const auto& item : {std::pair{Capture, capturing()}, std::pair{Scope, visible(scope_)},
                                  std::pair{Calls, visible(calls_)}, std::pair{Blind, blind_},
@@ -875,7 +914,7 @@ private:
         layout->GetItem(transcriptPane_)->SetProportion(showChart ? 0 : 1);
         layout->Show(transcriptPane_, showTranscript_);
         body->Layout();
-        if (!showChart) updateHeightLimit();
+        updateHeightLimit();
     }
 
     void updateView(int width, int height) {
@@ -940,23 +979,24 @@ private:
     }
 
     void updateHeightLimit() {
-        if (!chart_->IsShown()) {
-            if (GetMaxSize().y != wxDefaultCoord || GetMinSize().y != mainWindowMinHeight)
-                SetSizeHints(mainWindowMinWidth, mainWindowMinHeight);
-            return;
-        }
-        if (IsIconized() || chart_->GetSize().y <= 0) return;
+        if (IsIconized()) return;
         const auto size = GetSize();
-        const int bandwidth = waterfallBand_.high - waterfallBand_.low;
-        const int rows = (bandwidth + waterfallHzPerPixel_ - 1) / waterfallHzPerPixel_ + 1;
-        const int chromeHeight = size.y - chart_->GetSize().y;
-        const int maxHeight = chromeHeight + waterfallTopInset + rows + waterfallBottomInset;
-        if (GetMaxSize().y != maxHeight)
-            SetSizeHints(mainWindowMinWidth, std::min(mainWindowMinHeight, maxHeight),
-                         wxDefaultCoord, maxHeight);
-        if (size.y > maxHeight) {
+        const int chromeHeight = size.y - GetClientSize().y;
+        const int minHeight = chromeHeight + chart_->GetContainingSizer()->CalcMin().y;
+        int maxHeight = wxDefaultCoord;
+        if (chart_->IsShown()) {
+            const int bandwidth = waterfallBand_.high - waterfallBand_.low;
+            const int rows = (bandwidth + waterfallHzPerPixel_ - 1) / waterfallHzPerPixel_ + 1;
+            const int chartLimit = waterfallTopInset + rows + waterfallBottomInset;
+            const int chartMinimum = chart_->GetEffectiveMinSize().y;
+            maxHeight = minHeight + std::max(0, chartLimit - chartMinimum);
+        }
+        if (GetMaxSize().y != maxHeight || GetMinSize().y != minHeight)
+            SetSizeHints(mainWindowMinWidth, minHeight, wxDefaultCoord, maxHeight);
+        const int height = std::max(minHeight, maxHeight == wxDefaultCoord ? size.y : std::min(size.y, maxHeight));
+        if (height != size.y) {
             if (IsMaximized()) Maximize(false);
-            SetSize(GetSize().x, maxHeight);
+            SetSize(GetSize().x, height);
         }
     }
 
@@ -1282,7 +1322,8 @@ private:
         }
         std::map<std::uint64_t, std::map<std::string, std::uint64_t>> nextSeen;
         const auto now = std::chrono::steady_clock::now();
-        auto* spotTci = settings_.network.tciSpots ? receiver_.tci() : nullptr;
+        const auto& spots = settings_.network;
+        auto* receiverTci = spots.tciSpots && spots.reuseTciForSpots ? receiver_.tci() : nullptr;
         bool callsChanged = false;
         for (auto& channel : next) {
             auto previous = callsSeen_.extract(channel.id);
@@ -1313,8 +1354,11 @@ private:
                 const auto prior = seen.find(call);
                 const bool newDecode = prior == seen.end() || entry->lastClearOrdinal > prior->second;
                 if (newDecode) seen[call] = entry->lastClearOrdinal;
-                if (spotTci && newDecode && (!settings_.network.cqOnly || entry->cq))
-                    spotTci->sendSpot(call, hz, channel.snr, channel.wpm, entry->cq, entry->de);
+                if (spots.tciSpots && newDecode && (!spots.cqOnly || entry->cq)) {
+                    if (receiverTci) receiverTci->sendSpot(call, hz, channel.snr, channel.wpm, entry->cq, entry->de);
+                    else if (!spots.reuseTciForSpots && spotTci_)
+                        spotTci_->sendSpot(call, hz, channel.snr, channel.wpm, entry->cq, entry->de);
+                }
                 callsChanged |= rememberCall(entry->word, channel, hz, generation, now, newDecode);
             }
         }
@@ -1421,11 +1465,12 @@ private:
             const bool scope = action == Scope;
             window = new wxFrame(this, wxID_ANY, scope ? _("Band Scope") : _("Callsigns"), wxDefaultPosition,
                                  scope ? wxSize(630, 150) : wxSize(335, 380),
-                                 wxCAPTION | wxCLOSE_BOX | wxFRAME_TOOL_WINDOW | (scope ? 0 : wxRESIZE_BORDER));
+                                 wxCAPTION | wxCLOSE_BOX | wxFRAME_TOOL_WINDOW | wxRESIZE_BORDER);
             window->SetToolTip(scope ? _("A compact view of signal power across the receiver's frequency range.")
                                      : _("Activate a row to select that signal and open its transcript."));
             setWindowTransitions(*window, settings_.misc.disableAnimation);
             if (scope) {
+                window->SetMinClientSize(wxSize(FromDIP(150), FromDIP(48)));
                 scopeChart_ = new Chart(window, [this](auto* cr, int w, int h, CanvasColors colors) {
                     const auto band = receiverCoverage();
                     const auto& view = plot_.frequency;
@@ -1609,6 +1654,11 @@ private:
                 dialReadFailed_ = false;
                 ++radioGeneration_;
             }
+            const auto spotOptions = [](const NetworkSettings& network) {
+                return std::tie(network.tciSpots, network.reuseTciForSpots,
+                                network.tciSpotEndpoint.host, network.tciSpotEndpoint.port);
+            };
+            if (spotOptions(previous.network) != spotOptions(next.network)) resetTciSpotConnection();
             settings_ = std::move(next);
             const auto newBand = filterBand(settings_);
             const bool filterChanged = previousBand.low != newBand.low || previousBand.high != newBand.high;
@@ -2047,6 +2097,7 @@ private:
         if (network_.users() != before) status();
         const auto now = std::chrono::steady_clock::now();
         expireCalls(now);
+        serviceTciSpotConnection(now);
         try {
             if (settings_.mode == ReceiverMode::SdrConsole && receiver_.running()) {
                 const auto info = receiver_.spectrumInfo();
@@ -2143,7 +2194,8 @@ private:
         const bool autoReadDial = (followVfo_ && !isTciMode(settings_.mode)) ||
             (settings_.mode == ReceiverMode::SdrIq && settings_.centerHz == 0) ||
             (settings_.mode == ReceiverMode::Audio &&
-             (network_.listening() || settings_.network.spectrum || settings_.misc.cwOnly));
+             (network_.listening() || settings_.network.spectrum || settings_.misc.cwOnly ||
+              (settings_.network.tciSpots && !settings_.network.reuseTciForSpots)));
         if (autoReadDial && !settingsOpen_ && !pending_.valid() && now >= nextDialRead_ &&
             receiver_.running() && settings_.radio.backend != RadioBackend::None) {
             request(0, true);
@@ -2173,7 +2225,9 @@ private:
     WaterfallSettings appearance_;
     int waterfallHzPerPixel_ = defaultWaterfallScale;
     bool heightLimitPending_ = false;
-    wxString dataDir_, message_;
+    wxString dataDir_, message_, tciSpotError_;
+    std::unique_ptr<TciSpotClient> spotTci_;
+    std::chrono::steady_clock::time_point nextTciSpotConnect_;
     std::unique_ptr<wxFileConfig> config_;
     wxTimer timer_;
     WaterfallCanvas* chart_ = nullptr;

@@ -60,21 +60,28 @@ std::int16_t pcm(double value) {
 }
 }
 
-class TciCapture::Session {
+class TciSession {
 public:
-    Session(const TciSettings& settings, bool useIq)
+    TciSession() = default;
+
+    TciSession(const TciSettings& settings, bool useIq)
         : iq(useIq), rx(std::to_string(settings.receiver)), vfo(rx + ",0"),
           receiver(static_cast<unsigned>(settings.receiver)), stream(iq ? "IQ" : "AUDIO") {}
 
     void start(const TciSettings& settings) {
         const int requested = iq ? settings.iqSampleRate : settings.afSampleRate;
-        if (settings.host.empty() || settings.host.find_first_of(" \t\r\n/?#") != std::string::npos ||
-            !settings.port || receiver > 1 || !validRate(requested))
+        if (receiver > 1 || !validRate(requested))
             throw std::runtime_error("Invalid TCI receiver settings.");
+        requestedRate = requested;
+        connect(settings);
+    }
 
-        auto host = settings.host;
+    void connect(const TciEndpoint& endpoint) {
+        if (endpoint.host.empty() || endpoint.host.find_first_of(" \t\r\n/?#") != std::string::npos || !endpoint.port)
+            throw std::runtime_error("Enter a TCI host name or IP address and port.");
+        auto host = endpoint.host;
         if (host.size() > 2 && host.front() == '[' && host.back() == ']') host = host.substr(1, host.size() - 2);
-        const auto port = std::to_string(settings.port);
+        const auto port = std::to_string(endpoint.port);
         const auto authority = (host.find(':') == std::string::npos ? host : "[" + host + "]") + ":" + port;
         deadline = std::chrono::steady_clock::now() + 4s;
         socket.read_message_max(headerSize + payloadSize);
@@ -88,16 +95,16 @@ public:
                 });
             });
         });
-        requestedRate = requested;
     }
 
-    ~Session() {
-        if (!subscribed || !failure.empty()) return;
+    ~TciSession() {
+        if (!socket.is_open() || !failure.empty()) return;
         // Give the stream stop and WebSocket close a bounded chance to reach the peer.
         try {
             closing = true;
-            if (writing) while (writes.size() > 1) writes.pop_back();
-            send(stream + "_STOP:" + rx + ";");
+            while (writes.size() > (writing ? 1u : 0u)) writes.pop_back();
+            if (subscribed) send(stream + "_STOP:" + rx + ";");
+            else if (!writing) socket.async_close(ws::close_code::normal, [](auto) {});
             io.restart();
             io.run_for(150ms);
         } catch (...) {
@@ -109,11 +116,13 @@ public:
         io.restart();
         for (int i = 0; i < 128 && io.poll_one(); ++i) {}
         if (!failure.empty()) throw std::runtime_error(failure);
-        if (!ready() && std::chrono::steady_clock::now() >= deadline)
+        if (!ready() && std::chrono::steady_clock::now() >= deadline) {
+            if (stream.empty()) throw std::runtime_error("The TCI spot server did not send a ready message.");
             throw std::runtime_error("TCI timed out waiting for receiver data. Check that the radio and selected receiver are active in ExpertSDR.");
+        }
     }
 
-    bool ready() const { return rate && (!iq || dds); }
+    bool ready() const { return stream.empty() ? serverReady : rate && (!iq || dds); }
 
     void send(std::string text) {
         if (writes.size() >= 32) throw std::runtime_error("The TCI command queue is full.");
@@ -121,9 +130,16 @@ public:
         if (!writing) writeNext();
     }
 
-    void queueSpot(std::string text) {
+    void sendSpot(const std::string& call, std::int64_t hz, int snr, int wpm, bool cq, bool de) {
         // Leave room for receiver commands even if a burst of decodes arrives together.
-        if (!closing && failure.empty() && writes.size() < 24) send(std::move(text));
+        if (closing || !failure.empty() || writes.size() >= 24 || (!stream.empty() && !ready()) ||
+            hz <= 0 || hz > maxFrequency || call.empty() || call.size() > 19 ||
+            call.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/") != std::string::npos) return;
+        constexpr std::uint32_t color = 0xffffc167;
+        const auto comment = std::to_string(snr) + " dB " + std::to_string(wpm) + " WPM" +
+                             (cq ? " CQ" : de ? " DE" : "");
+        writes.push_back("SPOT:" + call + ",CW," + std::to_string(hz) + "," + std::to_string(color) + "," + comment + ";");
+        if (ready() && !writing) writeNext();
     }
 
     std::deque<std::int16_t> samples;
@@ -131,7 +147,7 @@ public:
     std::string modulation;
     int rate = 0;
     std::uint64_t revision = 0;
-    const bool iq;
+    const bool iq = false;
     const std::string rx, vfo;
 
 private:
@@ -186,7 +202,12 @@ private:
             const auto colon = command.find(':');
             std::string name(command.substr(0, colon));
             upperCase(name);
-            if (name == "READY" && colon == std::string_view::npos && !subscribed) {
+            if (name == "READY" && colon == std::string_view::npos && !serverReady) {
+                serverReady = true;
+                if (stream.empty()) {
+                    if (!writes.empty() && !writing) writeNext();
+                    continue;
+                }
                 send("VFO:" + vfo + ";");
                 if (iq) {
                     send("DDS:" + rx + ";");
@@ -198,7 +219,7 @@ private:
                 send(stream + "_SAMPLERATE:" + std::to_string(requestedRate) + ";");
                 send(stream + "_START:" + rx + ";");
                 subscribed = true;
-            } else if (colon != std::string_view::npos) {
+            } else if (!stream.empty() && colon != std::string_view::npos) {
                 const auto args = command.substr(colon + 1);
                 if (name == "AUDIO_STREAM_CHANNELS" && (args == "1" || args == "2"))
                     audioChannels = args.front() - '0';
@@ -281,7 +302,7 @@ private:
         }
     }
 
-    const unsigned receiver;
+    const unsigned receiver = 0;
     const std::string stream;
     // These buffers must outlive outstanding WebSocket operations.
     beast::flat_buffer message;
@@ -293,11 +314,11 @@ private:
     std::chrono::steady_clock::time_point deadline;
     int requestedRate = 0;
     unsigned audioChannels = 2;
-    bool subscribed = false, writing = false, closing = false;
+    bool serverReady = false, subscribed = false, writing = false, closing = false;
 };
 
 TciCapture::TciCapture(const TciSettings& settings, bool iq)
-    : session_(std::make_unique<Session>(settings, iq)) {
+    : session_(std::make_unique<TciSession>(settings, iq)) {
     session_->start(settings);
 }
 TciCapture::~TciCapture() = default;
@@ -331,11 +352,17 @@ void TciCapture::requestFrequency(std::int64_t hz) {
 }
 
 void TciCapture::sendSpot(const std::string& call, std::int64_t hz, int snr, int wpm, bool cq, bool de) {
-    if (!ready() || hz <= 0 || hz > maxFrequency || call.empty() || call.size() > 19 ||
-        call.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/") != std::string::npos) return;
-    constexpr std::uint32_t color = 0xffffc167;
-    const auto comment = std::to_string(snr) + " dB " + std::to_string(wpm) + " WPM" +
-                         (cq ? " CQ" : de ? " DE" : "");
-    session_->queueSpot("SPOT:" + call + ",CW," + std::to_string(hz) + "," +
-                        std::to_string(color) + "," + comment + ";");
+    session_->sendSpot(call, hz, snr, wpm, cq, de);
+}
+
+TciSpotClient::TciSpotClient(const TciEndpoint& endpoint) : session_(std::make_unique<TciSession>()) {
+    session_->connect(endpoint);
+}
+TciSpotClient::~TciSpotClient() = default;
+
+void TciSpotClient::service() { session_->service(); }
+bool TciSpotClient::ready() const { return session_->ready(); }
+
+void TciSpotClient::sendSpot(const std::string& call, std::int64_t hz, int snr, int wpm, bool cq, bool de) {
+    session_->sendSpot(call, hz, snr, wpm, cq, de);
 }

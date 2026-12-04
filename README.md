@@ -236,10 +236,13 @@ their corresponding XDG files are missing.
 | **Calls** | Set Minimal, Normal, Aggressive, or Paranoid validation. Minimal uses one clear copy, Normal uses a database match or two clear copies, Aggressive uses a database match or three clear copies, and Paranoid requires a match and two clear copies. Update the separate Super Check Partial list using the Update button. You can also supply a custom `.dta`, `.scp`, or plain-text callsign list. An empty custom path looks for `Master.dta` in the data folder. Choose colors from validation confidence or logger status. |
 | **Misc** | Choose a fixed or CPU-based decoder budget with a configurable cap, select an IARU regional CW plan, and optionally restrict decoding to the marked segments. On Windows, the animation setting applies to Morse Skimmer windows. |
 
-In TCI AF or I/Q mode, enable **Send spots directly over TCI** under **Network**
-to show validated CW callsigns on the ExpertSDR panorama using the active TCI
-connection. Direct spotting works with the Telnet server disabled and honors
-**Send only CQ spots**.
+Enable **Send spots directly over TCI** under **Network** to show validated CW
+callsigns on a TCI panorama. **Use receiver's TCI connection** is checked by
+default and uses the active TCI AF or I/Q connection. Clear it to enter a
+separate host and port. A separate endpoint can also receive spots decoded
+from another receiver mode when the RF frequency is known. **Test connection**
+checks that the selected host responds over TCI. Direct spotting honors
+**Send only CQ spots** and works with the Telnet server disabled.
 
 The local feed uses [Telnet](https://www.rfc-editor.org/rfc/rfc854.html)
 and the [CW Skimmer DX cluster format](https://www.dxatlas.com/cwskimmer/Files/CwSkimmer.pdf#page=73).
