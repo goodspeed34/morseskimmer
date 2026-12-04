@@ -25,6 +25,7 @@ struct BandmapLayout {
     int scaleRight = 10;
     int right = 10;
     FrequencyView frequency;
+    std::int64_t rfCenterHz = 0;
     int labelLeft() const { return scaleRight + 22; }
     int labelRight() const { return right - 14; }
 };

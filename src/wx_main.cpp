@@ -574,6 +574,10 @@ private:
         toolbar.PopupMenu(&menu, FromDIP(28), toolbar.GetClientSize().y);
     }
 
+    std::int64_t waterfallCenterHz() const {
+        return isAudioMode(settings_.mode) ? 0 : rfOrigin();
+    }
+
     void updateView(int width, int height) {
         plot_.right = width - 10;
         const auto bandmapWidth = std::clamp(width / 4, bandmapMinWidth_, std::max(318, bandmapMinWidth_));
@@ -581,10 +585,12 @@ private:
             bandmapHeading_->SetMinSize(wxSize(bandmapWidth, -1));
             bandmapHeading_->GetParent()->Layout();
         }
-        const wxString title = isAudioMode(settings_.mode) ? "Waterfall  |  Audio Hz" : "Waterfall  |  Offset Hz";
+        plot_.rfCenterHz = waterfallCenterHz();
+        const wxString title = plot_.rfCenterHz ? "Waterfall  |  RF kHz" :
+                               isAudioMode(settings_.mode) ? "Waterfall  |  Audio Hz" : "Waterfall  |  Offset Hz";
         if (waterfallHeading_->GetLabel() != title) waterfallHeading_->SetLabel(title);
         plot_.scaleRight = plot_.right - (showBandmap_ ? bandmapWidth : 0);
-        plot_.waterfallRight = plot_.scaleRight - 60;
+        plot_.waterfallRight = plot_.scaleRight - (plot_.rfCenterHz ? 80 : 60);
         plot_.frequency.top = 2;
         plot_.frequency.bottom = std::max(2, height - 8);
         plot_.frequency.hzPerPixel = isAudioMode(settings_.mode) ? 8 : 32;
@@ -1330,6 +1336,10 @@ private:
         if (autoReadDial && !settingsOpen_ && !pending_.valid() && now >= nextDialRead_ &&
             receiver_.running() && settings_.radio.backend != RadioBackend::None) {
             request(0, true);
+        }
+        if (plot_.rfCenterHz != waterfallCenterHz()) {
+            const auto size = chart_->GetClientSize();
+            updateView(size.x, size.y);
         }
     }
 

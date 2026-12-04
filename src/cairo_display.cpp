@@ -304,7 +304,9 @@ void SignalDisplay::paintOverlay(cairo_t* cr, BandmapLayout layout, ReceiverBand
         cairo_stroke(cr);
         const int baseline = std::clamp(y + 4, view.top + 9, std::max(view.top + 9, view.bottom - 3));
         if (major && baseline - lastLabel >= 15) {
-            text(cr, layout.waterfallRight + 10, baseline, frequency(hz, band.low < 0), colors.foreground);
+            const auto label = layout.rfCenterHz ? std::to_string(std::llround((layout.rfCenterHz + hz) / 1000.0))
+                                                 : frequency(hz, band.low < 0);
+            text(cr, layout.waterfallRight + 10, baseline, label, colors.foreground);
             lastLabel = baseline;
         }
     }
