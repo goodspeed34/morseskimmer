@@ -172,6 +172,14 @@ packages include the Simplified Chinese translation.
    signal at the CAT dial frequency. Use 0 Hz pitch for USB or LSB with the
    dial at the carrier frequency. In CW mode, match the radio's pitch so a
    tone at that pitch maps to the CAT dial frequency.
+
+   On Windows, **N1MM UDP Broadcast (read-only)** follows the receive frequency
+   from [N1MM Logger+ Radio broadcasts](https://n1mmwp.hamdocs.com/appendices/external-udp-broadcasts/).
+   In N1MM Logger+, open **Config → Configure Ports → Broadcast Data**, enable
+   **Radio**, and set the destination to `127.0.0.1:12060` when both apps run
+   on the same PC. For a different PC, use the Morse Skimmer computer's IP
+   address. Match the listen port and select **Radio 1** or **Radio 2** on
+   Morse Skimmer's **CAT** tab. Tune in N1MM Logger+ or on the radio.
 4. Press **F3** to open the separate Band Scope window. Click the left scroll
    indicator to jump to a frequency. Right-drag the waterfall, drag the
    frequency ruler, or scroll over the bandmap to pan. Resizing changes the visible

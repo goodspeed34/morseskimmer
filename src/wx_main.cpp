@@ -414,6 +414,7 @@ wxString radioName(RadioBackend backend) {
     case RadioBackend::Rigctld: return "rigctld";
     case RadioBackend::Flrig: return "FLrig";
     case RadioBackend::OmniRig: return "OmniRig";
+    case RadioBackend::N1mm: return _("N1MM UDP Broadcast");
     default: return _("CAT off");
     }
 }
@@ -853,6 +854,9 @@ private:
         wxString radio = radioName(settings_.radio.backend);
         if (console) radio = "SDRConsole V3";
         else if (tciMode) radio = settings_.mode == ReceiverMode::TciAf ? _("TCI AF") : _("TCI IQ");
+#ifdef _WIN32
+        if (usingN1mm() && !catDial_) radio = n1mmError_.empty() ? _("Waiting for N1MM Radio broadcasts") : n1mmError_;
+#endif
         SetStatusText(!tciSpotError_.empty() ? tciSpotError_ : (message_.empty() ? radio : message_), 2);
         SetStatusText(network_.listening() ? wxString::Format(_("Telnet users %zu"), network_.users()) : "", 3);
         if (auto* bar = GetMenuBar()) {
@@ -881,9 +885,11 @@ private:
         const auto frequency = showCenter ? rfOrigin() : dialFrequency();
         dialButton_->SetLabel(frequency ? wxString::Format(_("%.3f kHz"), frequency / 1000.0)
                                         : wxString(showCenter ? _("Center frequency") : _("Read dial")));
-        const bool canTune = tciMode ? tci != nullptr : !showCenter && !pending_.valid();
-        dialButton_->Enable(canTune);
+        const bool canRead = tciMode ? tci != nullptr : !showCenter && !pending_.valid();
+        const bool canTune = canRead && (tciMode || !radioReadOnly(settings_.radio.backend));
+        dialButton_->Enable(canRead);
         toolbar_->EnableTool(Tune, canTune);
+        if (auto* bar = GetMenuBar()) bar->Enable(Tune, canTune);
     }
 
     static bool visible(wxWindow* window) { return window && window->IsShown(); }
@@ -1744,13 +1750,18 @@ private:
                                 next.audioSource != previous.audioSource || inputSelection(next) != inputSelection(previous);
             }
             const auto radioOptions = [](const RadioSettings& radio) {
-                return std::tie(radio.backend, radio.host, radio.port, radio.rig);
+                return std::tie(radio.backend, radio.host, radio.port, radio.rig, radio.n1mmPort, radio.n1mmRadio);
             };
             if (radioOptions(previous.radio) != radioOptions(next.radio) ||
                 isTciMode(next.mode) != isTciMode(previous.mode)) {
                 catDial_ = 0;
                 dialReadFailed_ = false;
                 ++radioGeneration_;
+#ifdef _WIN32
+                n1mmRadio_.reset();
+                n1mmError_.clear();
+                nextN1mmRead_ = {};
+#endif
             }
             const auto spotOptions = [](const NetworkSettings& network) {
                 return std::tie(network.tciSpots, network.reuseTciForSpots,
@@ -1895,11 +1906,43 @@ private:
         nextDialRead_ = {};
     }
 
+#ifdef _WIN32
+    bool usingN1mm() const {
+        return !isTciMode(settings_.mode) && settings_.radio.backend == RadioBackend::N1mm;
+    }
+
+    void readN1mmDial(std::chrono::steady_clock::time_point now) {
+        std::int64_t frequency = 0;
+        wxString error;
+        try {
+            if (!n1mmRadio_) n1mmRadio_ = std::make_unique<N1mmRadio>(settings_.radio);
+            frequency = n1mmRadio_->poll(now);
+        } catch (const std::exception& failure) {
+            n1mmRadio_.reset();
+            error = exceptionMessage(failure);
+        }
+        nextN1mmRead_ = now + (error.empty() ? std::chrono::milliseconds(100) : std::chrono::seconds(5));
+        if (frequency == catDial_ && error == n1mmError_) return;
+        const auto previousOrigin = rfOrigin();
+        catDial_ = frequency;
+        n1mmError_ = std::move(error);
+        if (previousOrigin != rfOrigin()) applyDecodeRange(previousOrigin);
+        status();
+    }
+#endif
+
     void request(std::int64_t hz, bool automatic = false, bool remote = false) {
         if (isTciMode(settings_.mode)) {
             if (auto* tci = receiver_.tci()) tci->requestFrequency(hz);
             return;
         }
+#ifdef _WIN32
+        if (usingN1mm()) {
+            if (hz) throw std::runtime_error("N1MM UDP Broadcast is read-only.");
+            readN1mmDial(std::chrono::steady_clock::now());
+            return;
+        }
+#endif
         if (pending_.valid()) return;
         if (settings_.radio.backend == RadioBackend::None) { setup(); return; }
         pending_ = std::async(std::launch::async, radioFrequency, settings_.radio, hz);
@@ -1936,7 +1979,8 @@ private:
     bool canQsy(std::int64_t hz) const {
         if (hz < 1 || hz > 100000000000LL || settingsOpen_) return false;
         return isTciMode(settings_.mode) ? receiver_.tci() != nullptr :
-            settings_.radio.backend != RadioBackend::None && (!pending_.valid() || automaticRead_) && !queuedQsy_;
+            settings_.radio.backend != RadioBackend::None && !radioReadOnly(settings_.radio.backend) &&
+                (!pending_.valid() || automaticRead_) && !queuedQsy_;
     }
 
     void updateQsyControls() {
@@ -2003,6 +2047,7 @@ private:
                     request(hz, false, true);
                     return {};
                 }
+                if (radioReadOnly(settings_.radio.backend)) return "N1MM UDP Broadcast is read-only.";
                 if (pending_.valid()) return "CAT request in progress.";
                 if (settings_.radio.backend == RadioBackend::None) return "CAT is disabled.";
                 if (settings_.radio.backend == RadioBackend::OmniRig) return "Confirm OmniRig tuning in Morse Skimmer.";
@@ -2137,6 +2182,7 @@ private:
             case ReadDial: request(0); break;
             case Tune: {
                 if (isTciMode(settings_.mode) ? !receiver_.tci() : pending_.valid()) break;
+                if (!isTciMode(settings_.mode) && radioReadOnly(settings_.radio.backend)) break;
                 if (!isTciMode(settings_.mode) && settings_.radio.backend == RadioBackend::None) { setup(); break; }
                 const auto dial = dialFrequency();
                 wxTextEntryDialog dialog(this, _("Dial frequency (Hz)"), _("Tune Receiver"),
@@ -2200,6 +2246,9 @@ private:
         expireCalls(now);
         serviceTciSpotConnection(now);
         try {
+#ifdef _WIN32
+            if (usingN1mm() && !settingsOpen_ && now >= nextN1mmRead_) readN1mmDial(now);
+#endif
             if (settings_.mode == ReceiverMode::SdrConsole && receiver_.running()) {
                 const auto info = receiver_.spectrumInfo();
                 if (info != consoleSpectrum_) {
@@ -2301,7 +2350,8 @@ private:
              (network_.listening() || settings_.network.spectrum || settings_.misc.cwOnly ||
               (settings_.network.tciSpots && !settings_.network.reuseTciForSpots)));
         if (autoReadDial && !settingsOpen_ && !pending_.valid() && now >= nextDialRead_ &&
-            receiver_.running() && settings_.radio.backend != RadioBackend::None) {
+            receiver_.running() && settings_.radio.backend != RadioBackend::None &&
+            !radioReadOnly(settings_.radio.backend)) {
             request(0, true);
         }
         if (updateVfoTarget()) {
@@ -2375,6 +2425,11 @@ private:
     std::int64_t transcriptRfHz_ = 0;
     std::vector<CallsignSpan> transcriptSpans_;
     std::future<std::int64_t> pending_;
+#ifdef _WIN32
+    std::unique_ptr<N1mmRadio> n1mmRadio_;
+    std::chrono::steady_clock::time_point nextN1mmRead_;
+    wxString n1mmError_;
+#endif
     std::optional<std::pair<unsigned, std::int64_t>> queuedQsy_;
     std::int64_t catDial_ = 0;
     std::int64_t streamCenterHz_ = 0, tciDial_ = 0;

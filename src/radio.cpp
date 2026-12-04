@@ -6,10 +6,17 @@
 #include <winhttp.h>
 #include <oleauto.h>
 
+#include <wx/log.h>
+#include <wx/mstream.h>
+#include <wx/xml/xml.h>
+
+#include <charconv>
 #include <cmath>
 #include <cstdlib>
 #include <limits>
+#include <optional>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 namespace {
@@ -26,6 +33,14 @@ struct HttpHandle {
 void require(bool success, const char* message) {
     if (!success) throw std::runtime_error(message);
 }
+
+struct Winsock {
+    Winsock() {
+        WSADATA data{};
+        require(WSAStartup(MAKEWORD(2, 2), &data) == 0, "Winsock initialization failed.");
+    }
+    ~Winsock() { WSACleanup(); }
+};
 
 std::int64_t parseFrequency(const std::string& value) {
     char* end = nullptr;
@@ -55,13 +70,7 @@ bool connectSocket(SOCKET socket, const ADDRINFOW& address) {
 }
 
 std::string rigctld(const RadioSettings& settings, const std::string& command) {
-    struct Winsock {
-        Winsock() {
-            WSADATA data{};
-            require(WSAStartup(MAKEWORD(2, 2), &data) == 0, "Winsock initialization failed.");
-        }
-        ~Winsock() { WSACleanup(); }
-    } winsock;
+    const Winsock winsock;
     ADDRINFOW hints{};
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
@@ -206,7 +215,86 @@ std::int64_t omniRig(const RadioSettings& settings, std::int64_t hz) {
             number.value.lVal > 0, "OmniRig returned no receive frequency.");
     return number.value.lVal;
 }
+std::optional<std::int64_t> n1mmFrequency(const char* data, int size, int radioNumber) {
+    const std::string_view xml(data, size);
+    if (xml.find('\0') != xml.npos || xml.find("<!DOCTYPE") != xml.npos) return std::nullopt;
+    wxMemoryInputStream input(data, size);
+    wxXmlDocument packet;
+    const wxLogNull quiet;
+    if (!packet.Load(input)) return std::nullopt;
+    const auto* radio = packet.GetRoot();
+    if (!radio || radio->GetName() != "RadioInfo") return std::nullopt;
+
+    const auto field = [radio](const char* name) {
+        for (auto* node = radio->GetChildren(); node; node = node->GetNext()) {
+            if (node->GetType() == wxXML_ELEMENT_NODE && node->GetName() == name)
+                return node->GetNodeContent().Trim().Trim(false);
+        }
+        return wxString{};
+    };
+    if (field("app") != "N1MM" || field("RadioNr") != wxString::Format("%d", radioNumber)) return std::nullopt;
+    if (field("IsConnected").CmpNoCase("False") == 0) return 0;
+    const auto value = field("Freq").ToStdString();
+    std::int64_t units = 0;
+    const auto end = value.data() + value.size();
+    const auto parsed = std::from_chars(value.data(), end, units);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || units <= 0 || units > 10000000000LL)
+        return std::nullopt;
+    return units * 10; // RadioInfo expresses receive frequency in 10 Hz units.
+}
 } // namespace
+
+struct N1mmRadio::Listener {
+    const Winsock winsock;
+    const Socket socket{::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)};
+    int radio;
+    std::int64_t hz = 0;
+    std::chrono::steady_clock::time_point updated;
+
+    explicit Listener(const RadioSettings& settings) : radio(settings.n1mmRadio) {
+        require(socket.handle != INVALID_SOCKET, "Could not open the N1MM UDP listener.");
+        const int enabled = 1;
+        const auto* option = reinterpret_cast<const char*>(&enabled);
+        // Use the same sharing options as other N1MM broadcast consumers.
+        require(setsockopt(socket.handle, SOL_SOCKET, SO_REUSEADDR, option, sizeof(enabled)) == 0 &&
+                setsockopt(socket.handle, SOL_SOCKET, SO_BROADCAST, option, sizeof(enabled)) == 0,
+                "Could not configure the N1MM UDP listener.");
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_port = htons(settings.n1mmPort);
+        address.sin_addr.s_addr = htonl(INADDR_ANY);
+        if (bind(socket.handle, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == SOCKET_ERROR)
+            throw std::runtime_error("Could not bind the N1MM UDP listener. Check the listen port in CAT settings.");
+        u_long nonblocking = 1;
+        require(ioctlsocket(socket.handle, FIONBIO, &nonblocking) == 0,
+                "Could not configure the N1MM UDP listener.");
+    }
+};
+
+N1mmRadio::N1mmRadio(const RadioSettings& settings) : listener_(std::make_unique<Listener>(settings)) {}
+N1mmRadio::~N1mmRadio() = default;
+
+std::int64_t N1mmRadio::poll(std::chrono::steady_clock::time_point now) {
+    auto& listener = *listener_;
+    // Bound the work per UI tick, even when other traffic uses this port.
+    for (int i = 0; i < 32; ++i) {
+        char packet[4096];
+        auto size = recv(listener.socket.handle, packet, sizeof(packet), 0);
+        if (size == SOCKET_ERROR) {
+            const auto error = WSAGetLastError();
+            if (error == WSAEWOULDBLOCK) break;
+            if (error == WSAEMSGSIZE) continue;
+            throw std::runtime_error("Could not receive N1MM UDP broadcasts.");
+        }
+        while (size > 0 && packet[size - 1] == '\0') --size;
+        if (const auto hz = n1mmFrequency(packet, size, listener.radio)) {
+            listener.hz = *hz;
+            listener.updated = now;
+        }
+    }
+    // N1MM normally refreshes RadioInfo at least every 10 seconds.
+    return now - listener.updated < std::chrono::seconds(25) ? listener.hz : 0;
+}
 
 std::int64_t radioFrequency(const RadioSettings& settings, std::int64_t hz) {
     if (settings.backend == RadioBackend::Rigctld) {
@@ -233,5 +321,6 @@ std::int64_t radioFrequency(const RadioSettings& settings, std::int64_t hz) {
         return parseFrequency(value);
     }
     if (settings.backend == RadioBackend::OmniRig) return omniRig(settings, hz);
+    if (radioReadOnly(settings.backend)) throw std::runtime_error("N1MM UDP Broadcast is read-only.");
     throw std::runtime_error("Select a radio backend in Settings first.");
 }

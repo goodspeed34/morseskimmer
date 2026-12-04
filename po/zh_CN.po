@@ -868,6 +868,51 @@ msgstr "UDP 频谱"
 msgid "Send spectrum data to N1MM Logger+"
 msgstr "向 N1MM Logger+ 发送频谱数据"
 
+msgid "N1MM UDP Broadcast"
+msgstr "N1MM UDP 广播"
+
+msgid "N1MM UDP Broadcast (read-only)"
+msgstr "N1MM UDP 广播（只读）"
+
+msgid "N1MM UDP Broadcast is read-only."
+msgstr "N1MM UDP 广播为只读。"
+
+msgid "N1MM UDP listen port"
+msgstr "N1MM UDP 监听端口"
+
+msgid "N1MM radio"
+msgstr "N1MM 电台"
+
+msgid "Radio 1"
+msgstr "电台 1"
+
+msgid "Radio 2"
+msgstr "电台 2"
+
+msgid "Use the destination port configured for Radio broadcasts in N1MM Logger+."
+msgstr "使用 N1MM Logger+ 中为电台广播配置的目标端口。"
+
+msgid "Choose the radio or VFO number that supplies the receive frequency."
+msgstr "选择提供接收频率的电台或 VFO 编号。"
+
+msgid "In N1MM Logger+, enable Radio on the Broadcast Data tab and send it to this computer and port."
+msgstr "在 N1MM Logger+ 的 Broadcast Data 选项卡中启用 Radio，并将广播发送到本机的此端口。"
+
+msgid "Waiting for N1MM Radio broadcasts"
+msgstr "正在等待 N1MM 电台广播"
+
+msgid "Could not open the N1MM UDP listener."
+msgstr "无法打开 N1MM UDP 监听套接字。"
+
+msgid "Could not configure the N1MM UDP listener."
+msgstr "无法配置 N1MM UDP 监听套接字。"
+
+msgid "Could not bind the N1MM UDP listener. Check the listen port in CAT settings."
+msgstr "无法绑定 N1MM UDP 监听端口。请检查 CAT 设置中的监听端口。"
+
+msgid "Could not receive N1MM UDP broadcasts."
+msgstr "无法接收 N1MM UDP 广播。"
+
 msgid "Source name"
 msgstr "来源名称"
 

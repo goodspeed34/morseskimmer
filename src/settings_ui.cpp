@@ -115,6 +115,8 @@ const std::map<wxString, wxString>& tooltips() {
         {"Host", "Enter the computer name or IP address of the selected radio control service."},
         {"Port", "Enter the TCP port used by the selected radio control service."},
         {"OmniRig rig", "Choose which OmniRig instance is connected to the radio."},
+        {"N1MM UDP listen port", "Use the destination port configured for Radio broadcasts in N1MM Logger+."},
+        {"N1MM radio", "Choose the radio or VFO number that supplies the receive frequency."},
         {"Decoder limit", "Use a fixed decoder count or adjust the count based on CPU load."},
         {"Maximum decoders", "Set the maximum number of simultaneous CW decoders."},
         {"Decode only within the selected CW band plan", "Limit decoding to the selected region's CW segments when RF frequency is known."},
@@ -260,13 +262,19 @@ AppSettings readAppSettings(const wxConfigBase& c) {
     const auto sampleRate = c.ReadLong("/Receiver/SampleRate", defaultAudioSampleRate);
     const auto deviceMode = isTciMode(s.mode) ? ReceiverMode::Audio : s.mode;
     if (supportsSampleRate(deviceMode, sampleRate)) s.sampleRate = static_cast<int>(sampleRate);
-    s.radio.backend = static_cast<RadioBackend>(integer("/Radio/Backend", 0, 0, 3));
-#ifndef _WIN32
-    if (s.radio.backend == RadioBackend::OmniRig) s.radio.backend = RadioBackend::None;
+    const auto backend = c.ReadLong("/Radio/Backend", 0);
+#ifdef _WIN32
+    constexpr auto lastBackend = RadioBackend::N1mm;
+#else
+    constexpr auto lastBackend = RadioBackend::Flrig;
 #endif
+    if (backend >= 0 && backend <= static_cast<long>(lastBackend))
+        s.radio.backend = static_cast<RadioBackend>(backend);
     s.radio.host = c.Read("/Radio/Host", "127.0.0.1").ToStdWstring();
     s.radio.port = integer("/Radio/Port", 4532, 1, 65535);
     s.radio.rig = integer("/Radio/Rig", 1, 1, 2);
+    s.radio.n1mmPort = integer("/Radio/N1mmPort", s.radio.n1mmPort, 1, 65535);
+    s.radio.n1mmRadio = integer("/Radio/N1mmRadio", s.radio.n1mmRadio, 1, 2);
     s.sdrConsole.host = c.Read("/SdrConsole/Host", wxString(s.sdrConsole.host)).ToStdWstring();
     s.sdrConsole.port = integer("/SdrConsole/Port", s.sdrConsole.port, 1, 65535);
     s.sdrConsole.listener = integer("/SdrConsole/Listener", s.sdrConsole.listener, 1, 65535);
@@ -342,6 +350,8 @@ void writeAppSettings(wxConfigBase& c, const AppSettings& s) {
     c.Write("/Radio/Host", wxString(s.radio.host));
     c.Write("/Radio/Port", static_cast<long>(s.radio.port));
     c.Write("/Radio/Rig", static_cast<long>(s.radio.rig));
+    c.Write("/Radio/N1mmPort", static_cast<long>(s.radio.n1mmPort));
+    c.Write("/Radio/N1mmRadio", static_cast<long>(s.radio.n1mmRadio));
     c.Write("/SdrConsole/Host", wxString(s.sdrConsole.host));
     c.Write("/SdrConsole/Port", static_cast<long>(s.sdrConsole.port));
     c.Write("/SdrConsole/Listener", static_cast<long>(s.sdrConsole.listener));
@@ -591,13 +601,20 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
     wxArrayString backends{"None", "rigctld / Hamlib", "FLrig"};
 #ifdef _WIN32
     backends.Add("OmniRig");
+    backends.Add(_("N1MM UDP Broadcast (read-only)"));
 #endif
     auto* backend = cat.choice("Control backend", backends, static_cast<int>(s.radio.backend));
     auto* host = cat.text("Host", wxString(s.radio.host), 255);
     auto* port = cat.number("Port", s.radio.port, 1, 65535);
     wxChoice* rig = nullptr;
+    wxSpinCtrl* n1mmPort = nullptr;
+    wxChoice* n1mmRadio = nullptr;
+    wxStaticText* n1mmHint = nullptr;
 #ifdef _WIN32
     rig = cat.choice("OmniRig rig", {"Rig 1", "Rig 2"}, s.radio.rig - 1);
+    n1mmPort = cat.number("N1MM UDP listen port", s.radio.n1mmPort, 1, 65535);
+    n1mmRadio = cat.choice("N1MM radio", {"Radio 1", "Radio 2"}, s.radio.n1mmRadio - 1);
+    n1mmHint = cat.hint("In N1MM Logger+, enable Radio on the Broadcast Data tab and send it to this computer and port.");
 #endif
     auto* consoleCatHint = sdrConsole ? cat.hint("CAT controls the dial. Data Repeater supplies the I/Q center frequency.") : nullptr;
     auto* tciCatHint = cat.hint("TCI controls VFO A. TCI I/Q uses the DDS frequency as its center.");
@@ -605,10 +622,14 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
         const auto choice = static_cast<RadioBackend>(backend->GetSelection());
         const bool catEnabled = !isTciMode(currentMode());
         const bool networked = catEnabled && (choice == RadioBackend::Rigctld || choice == RadioBackend::Flrig);
+        const bool n1mm = catEnabled && choice == RadioBackend::N1mm;
         cat.showRow(backend, catEnabled);
         cat.showRow(host, networked);
         cat.showRow(port, networked);
         cat.showRow(rig, catEnabled && choice == RadioBackend::OmniRig);
+        cat.showRow(n1mmPort, n1mm);
+        cat.showRow(n1mmRadio, n1mm);
+        if (n1mmHint) n1mmHint->Show(n1mm);
         if (consoleCatHint) consoleCatHint->Show(currentMode() == ReceiverMode::SdrConsole);
         tciCatHint->Show(isTciMode(currentMode()));
         cat.window->Layout();
@@ -889,7 +910,9 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
                 throw std::runtime_error("Enter the CAT server host.");
             }
             next.radio = {choice, hostname.ToStdWstring(), static_cast<unsigned short>(port->GetValue()),
-                          rig ? rig->GetSelection() + 1 : s.radio.rig};
+                          rig ? rig->GetSelection() + 1 : s.radio.rig,
+                          n1mmPort ? static_cast<unsigned short>(n1mmPort->GetValue()) : s.radio.n1mmPort,
+                          n1mmRadio ? n1mmRadio->GetSelection() + 1 : s.radio.n1mmRadio};
             next.misc = {region->GetSelection() + 1, limit->GetValue(), cwOnly->GetValue(),
                          adaptive->GetSelection() == 1, transitions && transitions->GetValue(), s.misc.language};
             next.operatorInfo = {normalizeCall(utf8(call->GetValue())), utf8(name->GetValue().Trim().Trim(false)),

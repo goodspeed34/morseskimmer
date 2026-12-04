@@ -54,7 +54,7 @@ if windows
   wx_inc = ['-isystem', wx_prefix / 'include' / 'wx-3.2',
             '-isystem', wx_libdir / 'wx' / 'include' / 'msw-unicode-static-3.2']
   wx_libraries = []
-  foreach library : ['wx_mswu_gl-3.2', 'wx_mswu_core-3.2', 'wx_baseu_net-3.2', 'wx_baseu-3.2', 'wxregexu-3.2', 'wxexpat-3.2',
+  foreach library : ['wx_mswu_gl-3.2', 'wx_mswu_core-3.2', 'wx_baseu_net-3.2', 'wx_baseu_xml-3.2', 'wx_baseu-3.2', 'wxregexu-3.2', 'wxexpat-3.2',
                      'wxjpeg-3.2', 'wxpng-3.2', 'wxtiff-3.2', 'wxzlib-3.2']
     wx_libraries += cpp.find_library(library, dirs: wx_libdir, static: true)
   endforeach
@@ -104,3 +104,9 @@ test('bandmap', bandmap_test)
 tci_test = executable('test-tci', 'tests/tci.cpp', link_with: receiver_lib,
                       dependencies: deps, cpp_args: args, link_args: link_args)
 test('tci', tci_test, timeout: 20)
+
+if windows
+  n1mm_test = executable('test-n1mm', 'tests/n1mm.cpp', 'src/radio.cpp',
+                         dependencies: deps, cpp_args: args, link_args: link_args)
+  test('n1mm', n1mm_test)
+endif
