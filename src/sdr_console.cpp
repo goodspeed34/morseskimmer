@@ -8,6 +8,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <tlhelp32.h>
 
 #include <algorithm>
 #include <array>
@@ -44,6 +45,35 @@ Function loadFunction(HMODULE dll, const char* name) {
 bool isFile(const std::filesystem::path& path) {
     const auto attrs = GetFileAttributesW(path.c_str());
     return attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+std::filesystem::path runningConsoleRepeater() {
+    constexpr auto executableName = L"SDR Console.exe";
+    const auto handle = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (handle == INVALID_HANDLE_VALUE) return {};
+    const std::unique_ptr<void, decltype(&CloseHandle)> snapshot(handle, CloseHandle);
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    for (auto more = Process32FirstW(snapshot.get(), &entry); more;
+         more = Process32NextW(snapshot.get(), &entry)) {
+        if (CompareStringOrdinal(entry.szExeFile, -1, executableName, -1, TRUE) != CSTR_EQUAL) continue;
+
+        const std::unique_ptr<void, decltype(&CloseHandle)> process(
+            OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ProcessID), CloseHandle);
+        if (!process) continue;
+        std::wstring image(32768, L'\0');
+        DWORD length = static_cast<DWORD>(image.size());
+        if (!QueryFullProcessImageNameW(process.get(), 0, image.data(), &length)) continue;
+        image.resize(length);
+        const std::filesystem::path executable(image);
+        if (!executable.is_absolute() ||
+            CompareStringOrdinal(executable.filename().c_str(), -1, executableName, -1, TRUE) != CSTR_EQUAL)
+            continue;
+
+        const auto path = executable.parent_path() / L"SDRRepeater.dll";
+        if (isFile(path)) return path;
+    }
+    return {};
 }
 
 std::wstring setupValue(HKEY key, const wchar_t* name) {
@@ -85,6 +115,9 @@ std::filesystem::path findRepeater(const SdrConsoleSettings& settings) {
             isFile(path)) return path;
         return {};
     }
+    const auto running = runningConsoleRepeater();
+    if (!running.empty()) return running;
+
     for (const auto view : {KEY_WOW64_64KEY, KEY_WOW64_32KEY}) {
         const auto directory = registeredDirectory(view);
         if (!directory.empty() && isFile(directory / L"SDRRepeater.dll")) return directory / L"SDRRepeater.dll";
@@ -230,28 +263,27 @@ private:
 };
 }
 
-bool sdrConsoleBridgeAvailable() {
-    const auto& api = repeater();
-    return api.open && api.close;
-}
-
-bool sdrConsoleAvailable(const SdrConsoleSettings& settings) {
-    return sdrConsoleBridgeAvailable() && !findRepeater(settings).empty();
-}
-#else
-bool sdrConsoleBridgeAvailable() { return false; }
-bool sdrConsoleAvailable(const SdrConsoleSettings&) { return false; }
 #endif
+
+std::wstring detectSdrConsoleRepeater() {
+#ifdef _WIN32
+    return findRepeater({}).wstring();
+#else
+    return {};
+#endif
+}
 
 std::unique_ptr<DesktopAudioCapture> openSdrConsole(const SdrConsoleSettings& settings) {
 #ifdef _WIN32
-    if (sdrConsoleBridgeAvailable()) {
-        const auto path = findRepeater(settings);
-        if (!path.empty()) return std::make_unique<SdrConsoleCapture>(path, settings);
-        throw std::runtime_error("Could not find SDRRepeater.dll. Select it in Settings on the Radio tab.");
-    }
+    const auto path = findRepeater(settings);
+    if (path.empty())
+        throw std::runtime_error("Could not find SDRRepeater.dll. Start SDR Console and use Auto-detect on the Radio tab, or select the DLL manually.");
+    const auto& api = repeater();
+    if (!api.open || !api.close)
+        throw std::runtime_error("Could not load the Morse Skimmer SDR Console bridge. Check that MorseSkimmerSdrConsole.dll is beside MorseSkimmer.exe.");
+    return std::make_unique<SdrConsoleCapture>(path, settings);
 #else
     (void)settings;
-#endif
     throw std::runtime_error("SDR Console V3 requires the installed SDRRepeater.dll and the Morse Skimmer MFC bridge.");
+#endif
 }

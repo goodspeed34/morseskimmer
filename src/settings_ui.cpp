@@ -413,11 +413,13 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
     wxArrayString modes{"3 kHz radio", "SDR I/Q (IF)", "TCI AF (SunSDR2 AF)", "TCI IQ (SunSDR2 IQ)"};
     constexpr std::array receiverModes{ReceiverMode::Audio, ReceiverMode::SdrIq, ReceiverMode::TciAf,
                                        ReceiverMode::TciIq, ReceiverMode::SdrConsole};
-    constexpr int consoleIndex = receiverModes.size() - 1;
-    const bool sdrConsole = sdrConsoleBridgeAvailable();
-    bool consoleDetected = sdrConsoleAvailable(s.sdrConsole);
-    if (consoleDetected) modes.Add("SDRConsole V3");
-    const auto selectedMode = s.mode == ReceiverMode::SdrConsole && !consoleDetected ? ReceiverMode::SdrIq : s.mode;
+#ifdef _WIN32
+    constexpr bool sdrConsole = true;
+    modes.Add("SDRConsole V3");
+#else
+    constexpr bool sdrConsole = false;
+#endif
+    const auto selectedMode = s.mode == ReceiverMode::SdrConsole && !sdrConsole ? ReceiverMode::SdrIq : s.mode;
     auto* mode = radio.choice("Mode", modes, std::find(receiverModes.begin(), receiverModes.end(), selectedMode) -
                                              receiverModes.begin());
     const auto currentMode = [&] { return receiverModes.at(mode->GetSelection()); };
@@ -459,7 +461,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
         consolePath->GetTextCtrl()->SetHint(_("Automatic"));
         pathLayout->Add(consolePath, 1, wxEXPAND);
         autoDetect = new wxButton(consolePathRow, wxID_ANY, _("Auto-detect"));
-        autoDetect->SetToolTip(_("Clear the custom DLL path and search the registered and default SDR Console folders."));
+        autoDetect->SetToolTip(_("Clear the custom DLL path and look beside the running SDR Console, then in its registered and default folders."));
         pathLayout->Add(autoDetect, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, radio.window->FromDIP(6));
         radio.row("SDRRepeater.dll", consolePathRow, false);
         consoleHost = radio.text("Data Repeater host", wxString(s.sdrConsole.host), 255);
@@ -629,7 +631,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
         radio.showRow(tciReceiver, isTciMode(selected));
         radio.showRow(tciAfRate, selected == ReceiverMode::TciAf);
         radio.showRow(tciIqRate, selected == ReceiverMode::TciIq);
-        radio.showRow(consolePathRow, console || (isLocalMode(selected) && !consoleDetected));
+        radio.showRow(consolePathRow, console);
         radio.showRow(consoleHost, console);
         radio.showRow(consolePort, console);
         radio.showRow(consoleListener, console);
@@ -640,25 +642,17 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
         showCatBackend();
     };
     mode->Bind(wxEVT_CHOICE, [&](wxCommandEvent&) { showReceiverMode(); });
-    if (consolePath) {
-        const auto refreshConsoleMode = [&] {
-            auto settings = s.sdrConsole;
-            settings.dllPath = consolePath->GetPath().ToStdWstring();
-            const bool found = sdrConsoleAvailable(settings);
-            constexpr int index = consoleIndex;
-            if (found && !consoleDetected) mode->Append("SDRConsole V3");
-            if (!found && consoleDetected) {
-                if (mode->GetSelection() == index) mode->SetSelection(static_cast<int>(ReceiverMode::SdrIq));
-                mode->Delete(index);
-            }
-            consoleDetected = found;
-            if (found) mode->SetSelection(index);
-            showReceiverMode();
-        };
-        consolePath->Bind(wxEVT_FILEPICKER_CHANGED, [refreshConsoleMode](wxFileDirPickerEvent&) { refreshConsoleMode(); });
-        autoDetect->Bind(wxEVT_BUTTON, [consolePath, refreshConsoleMode](wxCommandEvent&) {
+    if (autoDetect) {
+        autoDetect->Bind(wxEVT_BUTTON, [consolePath, &dialog](wxCommandEvent&) {
             consolePath->SetPath({});
-            refreshConsoleMode();
+            const auto path = detectSdrConsoleRepeater();
+            if (path.empty()) {
+                wxMessageBox(_("Could not find SDRRepeater.dll. Start SDR Console and try again, or select the DLL manually."),
+                             _("Auto-detect"), wxOK | messageIcon(wxICON_WARNING), &dialog);
+            } else {
+                wxMessageBox(wxString::Format(_("Found SDRRepeater.dll at\n%s"), wxString(path)),
+                             _("Auto-detect"), wxOK | messageIcon(wxICON_INFORMATION), &dialog);
+            }
         });
     }
 

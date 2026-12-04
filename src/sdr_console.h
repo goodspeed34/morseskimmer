@@ -10,6 +10,5 @@ struct SdrConsoleSettings {
     std::wstring dllPath;
 };
 
-bool sdrConsoleBridgeAvailable();
-bool sdrConsoleAvailable(const SdrConsoleSettings& settings = {});
+std::wstring detectSdrConsoleRepeater();
 std::unique_ptr<DesktopAudioCapture> openSdrConsole(const SdrConsoleSettings& settings);

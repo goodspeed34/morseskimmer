@@ -603,8 +603,20 @@ msgstr "自动"
 msgid "Auto-detect"
 msgstr "自动检测"
 
-msgid "Clear the custom DLL path and search the registered and default SDR Console folders."
-msgstr "清除自定义 DLL 路径，并在已注册位置和 SDR Console 默认文件夹中搜索。"
+msgid "Clear the custom DLL path and look beside the running SDR Console, then in its registered and default folders."
+msgstr "清除自定义 DLL 路径，先在正在运行的 SDR Console 所在文件夹中查找，再搜索其已注册位置和默认文件夹。"
+
+msgid "Found SDRRepeater.dll at\n%s"
+msgstr "已找到 SDRRepeater.dll\n%s"
+
+msgid "Could not find SDRRepeater.dll. Start SDR Console and try again, or select the DLL manually."
+msgstr "找不到 SDRRepeater.dll。请启动 SDR Console 后重试，或手动选择 DLL。"
+
+msgid "Could not find SDRRepeater.dll. Start SDR Console and use Auto-detect on the Radio tab, or select the DLL manually."
+msgstr "找不到 SDRRepeater.dll。请启动 SDR Console 并使用电台选项卡中的自动检测，或手动选择 DLL。"
+
+msgid "Could not load the Morse Skimmer SDR Console bridge. Check that MorseSkimmerSdrConsole.dll is beside MorseSkimmer.exe."
+msgstr "无法加载 Morse Skimmer 的 SDR Console 桥接组件。请确认 MorseSkimmerSdrConsole.dll 和 MorseSkimmer.exe 位于同一文件夹。"
 
 msgid "Start the Data Repeater and tune the radio in SDR Console."
 msgstr "启动 Data Repeater，并在 SDR Console 中调谐电台。"

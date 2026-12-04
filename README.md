@@ -116,10 +116,12 @@ packages include the Simplified Chinese translation.
    48 kHz, which covers ±24 kHz in SDR I/Q (IF).
    On Windows, **SDRConsole V3** receives I/Q and center frequency directly
    from the [SDR Console Data Repeater](https://www.sdr-radio.com/data-repeater).
-   Keep `MorseSkimmerSdrConsole.dll` beside the executable. Morse Skimmer
-   looks for `SDRRepeater.dll` in the registered SDR Console installation and
-   the default Program Files folder. For a custom installation, select the
-   DLL on the **Radio** tab. **Auto-detect** clears the override.
+   Keep `MorseSkimmerSdrConsole.dll` beside the Morse Skimmer executable.
+   Morse Skimmer looks for `SDRRepeater.dll` beside the running
+   `SDR Console.exe` first, then checks the registered installation and
+   the default Program Files folder. To override automatic detection, select
+   the DLL on the **Radio** tab. **Auto-detect** clears the override and
+   shows which DLL it found.
    Start the radio and Data Repeater in SDR Console, then set
    the repeater host and TCP port in Morse Skimmer. The defaults are
    `127.0.0.1:50050` and local UDP port `50051`. To tune from Morse Skimmer,
