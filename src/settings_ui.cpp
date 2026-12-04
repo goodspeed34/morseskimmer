@@ -662,7 +662,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
     misc.section("Windows");
     transitions = misc.check("Disable animations for Morse Skimmer windows", s.misc.disableAnimation);
 #endif
-    misc.hint("CW band filtering requires a known RF frequency. The waterfall continues while decoding is outside the selected CW segments.");
+    misc.hint("CW band filtering requires a known RF frequency. The whole span is decoded when the frequency is unknown. The waterfall continues while decoding is outside the selected CW segments.");
 
     Page op(*book, "Operator");
     op.section("Station identity");

@@ -732,8 +732,11 @@ private:
     BandmapLabelOptions labelOptions() const {
         auto plan = settings_.misc;
         plan.cwOnly = true;
+        // Mark the CW segment on the scale only when the RF frequency is known.
+        const auto origin = rfOrigin();
         return {filteringLabels_ ? labelMode_ : BandmapLabelMode::RawText, showReports_,
-                cwDecodeRange(filterBand(settings_, receiverCoverage()), rfOrigin(), rfDirection(), plan)};
+                origin ? cwDecodeRange(filterBand(settings_, receiverCoverage()), origin, rfDirection(), plan)
+                       : Receiver::DecodeRange{}};
     }
 
     void showLabelMenu(wxToolBar& toolbar) {

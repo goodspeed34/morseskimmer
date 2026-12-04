@@ -641,8 +641,8 @@ msgstr "Windows"
 msgid "Disable animations for Morse Skimmer windows"
 msgstr "禁用 Morse Skimmer 窗口动画"
 
-msgid "CW band filtering requires a known RF frequency. The waterfall continues while decoding is outside the selected CW segments."
-msgstr "CW 波段筛选需要已知的射频频率。解码范围超出所选 CW 频段时，瀑布图仍会继续显示。"
+msgid "CW band filtering requires a known RF frequency. The whole span is decoded when the frequency is unknown. The waterfall continues while decoding is outside the selected CW segments."
+msgstr "CW 波段筛选需要已知的射频频率。频率未知时解码整个频段。解码范围超出所选 CW 频段时，瀑布图仍会继续显示。"
 
 msgid "Operator"
 msgstr "操作员"

@@ -93,8 +93,9 @@ ReceiverBand filterBand(const AppSettings& settings, ReceiverBand band) {
 
 std::optional<std::pair<int, int>> cwDecodeRange(ReceiverBand coverage, std::int64_t rfOrigin,
                                                int direction, MiscSettings settings) {
-    if (!settings.cwOnly) return {{coverage.low, coverage.high}};
-    if (!rfOrigin) return std::nullopt;
+    // Without a known RF frequency the band plan cannot be located, so decode the
+    // whole coverage rather than nothing.
+    if (!settings.cwOnly || !rfOrigin) return {{coverage.low, coverage.high}};
 
     struct Segment {
         double low[3], high[3];
