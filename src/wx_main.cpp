@@ -785,10 +785,18 @@ private:
             bandmapHeading_->GetParent()->Layout();
         }
         plot_.rfCenterHz = waterfallCenterHz();
-        wxString title = plot_.rfCenterHz ? _("Waterfall  |  RF kHz") : _("Waterfall  |  Offset Hz");
+        wxString title;
         if (isAudioMode(settings_.mode)) {
             const auto passband = filterBand(settings_);
             title = wxString::Format(_("Waterfall  |  Audio Hz  |  BW %d Hz"), passband.high - passband.low);
+        } else {
+            title = plot_.rfCenterHz ? _("Waterfall  |  Radio KHz") : _("Waterfall  |  Offset Hz");
+            title += wxString::Format(_("  |  BW %gKHz"), (band.high - band.low) / 1000.0);
+            if (settings_.misc.cwOnly) {
+                const auto range = decoderRange();
+                const int cwBandwidth = range ? range->second - range->first : 0;
+                title += wxString::Format(_(" (CW %gKHz)"), cwBandwidth / 1000.0);
+            }
         }
         if (waterfallHeading_->GetLabel() != title) waterfallHeading_->SetLabel(title);
         plot_.scaleRight = plot_.right - (showBandmap_ ? bandmapWidth : 0);
@@ -853,7 +861,13 @@ private:
         if (!transcript_) return;
         const auto& channel = *transcript_;
         const auto state = transcriptLive_ ? wxGetTranslation(wxString::FromUTF8(channelStateName(channel.state))) : wxString(_("Signal ended"));
-        auto title = wxString::Format(_("Transcript  |  %d Hz"), channel.hz);
+        if (transcriptLive_) {
+            const auto origin = rfOrigin();
+            transcriptRfHz_ = origin ? origin + rfDirection() * channel.hz : 0;
+        }
+        auto title = transcriptRfHz_
+            ? wxString::Format(_("Transcript  |  %.3f kHz"), transcriptRfHz_ / 1000.0)
+            : wxString::Format(_("Transcript  |  %d Hz"), channel.hz);
         if (channel.wpm > 0) title += wxString::Format(_("  |  %d WPM"), channel.wpm);
         title += "  |  " + state;
         if (title != transcriptHeading_->GetLabel()) transcriptHeading_->SetLabel(title);
@@ -1635,6 +1649,7 @@ private:
     int wheel_ = 0;
     std::vector<Channel> channels_;
     std::optional<Channel> transcript_;
+    std::int64_t transcriptRfHz_ = 0;
     std::vector<CallsignSpan> transcriptSpans_;
     std::future<std::int64_t> pending_;
     std::int64_t catDial_ = 0;

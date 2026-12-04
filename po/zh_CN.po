@@ -272,8 +272,16 @@ msgstr "瀑布图  |  音频 Hz  |  带宽 %d Hz"
 msgid "Waterfall  |  Offset Hz"
 msgstr "瀑布图  |  频偏 Hz"
 
-msgid "Waterfall  |  RF kHz"
+msgid "Waterfall  |  Radio KHz"
 msgstr "瀑布图  |  射频 kHz"
+
+#, c-format
+msgid "  |  BW %gKHz"
+msgstr "  |  带宽 %g kHz"
+
+#, c-format
+msgid " (CW %gKHz)"
+msgstr " (CW %g kHz)"
 
 msgid "Signal ended"
 msgstr "信号已结束"
@@ -298,6 +306,10 @@ msgstr "未知"
 
 msgid "Transcript  |  %d Hz"
 msgstr "解码文本  |  %d Hz"
+
+#, c-format
+msgid "Transcript  |  %.3f kHz"
+msgstr "解码文本  |  %.3f kHz"
 
 msgid "  |  %d WPM"
 msgstr "  |  %d WPM"
