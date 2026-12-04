@@ -21,6 +21,7 @@
 #include <wx/stdpaths.h>
 #include <wx/tglbtn.h>
 #include <wx/translation.h>
+#include <wx/wupdlock.h>
 
 #include <algorithm>
 #include <chrono>
@@ -29,6 +30,7 @@
 #include <functional>
 #include <future>
 #include <iomanip>
+#include <iterator>
 #include <locale>
 #include <map>
 #include <memory>
@@ -50,6 +52,49 @@ constexpr int waterfallBottomInset = 8;
 constexpr int mainWindowMinWidth = 620;
 constexpr int transcriptPinToleranceHz = 50;
 constexpr int callsignMatchToleranceHz = 50;
+
+void refreshTranscriptText(wxTextCtrl& control, const wxString& text, const std::vector<CallsignSpan>& spans,
+                           std::vector<CallsignSpan>& previousSpans) {
+    const auto previous = control.GetValue();
+    const bool textChanged = previous != text;
+    if (!textChanged && previousSpans == spans) return;
+
+    const auto common = std::mismatch(previous.begin(), previous.end(), text.begin(), text.end());
+    const auto textStart = static_cast<std::size_t>(std::distance(previous.begin(), common.first));
+    auto styleStart = textStart;
+    const auto changedSpan = std::mismatch(previousSpans.begin(), previousSpans.end(), spans.begin(), spans.end());
+    if (changedSpan.first != previousSpans.end()) styleStart = std::min(styleStart, changedSpan.first->start);
+    if (changedSpan.second != spans.end()) styleStart = std::min(styleStart, changedSpan.second->start);
+
+    // Keep edits, highlighting, and the final scroll in a single redraw.
+    wxWindowUpdateLocker lock(&control);
+    if (textChanged) {
+        const auto suffix = text.Mid(textStart);
+        const auto oldEnd = control.GetLastPosition();
+        if (textStart == previous.length()) {
+            control.AppendText(suffix);
+        } else if (oldEnd == static_cast<long>(previous.length())) {
+            control.Replace(static_cast<long>(textStart), oldEnd, suffix);
+        } else {
+            control.ChangeValue(text);
+            styleStart = 0;
+        }
+    }
+
+    const auto end = control.GetLastPosition();
+    if (styleStart < static_cast<std::size_t>(end)) {
+        control.SetStyle(styleStart, end, wxTextAttr(control.GetForegroundColour()));
+        const wxColour accent(decodedCallTextColor >> 16, (decodedCallTextColor >> 8) & 255,
+                              decodedCallTextColor & 255);
+        const wxTextAttr callsignStyle(accent.ChangeLightness(wxSystemSettings::GetAppearance().IsDark() ? 165 : 100));
+        for (const auto& span : spans) {
+            const auto spanEnd = span.start + span.length;
+            if (spanEnd > styleStart) control.SetStyle(std::max(styleStart, span.start), spanEnd, callsignStyle);
+        }
+    }
+    previousSpans = spans;
+    if (textChanged) control.ShowPosition(end);
+}
 
 struct CallsignPresence {
     std::uint64_t id, generation, channelId;
@@ -1262,19 +1307,7 @@ private:
             frequencyPin_->appendCurrent(pinnedOutput);
         }
         const auto& channel = !frequencyPin_ && transcript_ ? *transcript_ : pinnedOutput;
-        const wxString text(channel.text);
-        const bool textChanged = transcriptText_->GetValue() != text;
-        if (!textChanged && transcriptSpans_ == channel.callsignSpans) return;
-        if (textChanged) transcriptText_->ChangeValue(text);
-        const auto end = transcriptText_->GetLastPosition();
-        transcriptText_->SetStyle(0, end, wxTextAttr(transcriptText_->GetForegroundColour()));
-        const wxColour accent(decodedCallTextColor >> 16, (decodedCallTextColor >> 8) & 255,
-                              decodedCallTextColor & 255);
-        const wxTextAttr callsignStyle(accent.ChangeLightness(wxSystemSettings::GetAppearance().IsDark() ? 165 : 100));
-        for (const auto& span : channel.callsignSpans)
-            transcriptText_->SetStyle(span.start, span.start + span.length, callsignStyle);
-        transcriptSpans_ = channel.callsignSpans;
-        if (textChanged) transcriptText_->ShowPosition(end);
+        refreshTranscriptText(*transcriptText_, wxString(channel.text), channel.callsignSpans, transcriptSpans_);
     }
 
     void select(std::uint64_t id, bool reveal = false) {
