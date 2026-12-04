@@ -381,7 +381,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
         consoleHost = radio.text("Data Repeater host", wxString(s.sdrConsole.host), 255);
         consolePort = radio.number("Data Repeater TCP port", s.sdrConsole.port, 1, 65535);
         consoleListener = radio.number("Local UDP listener port", s.sdrConsole.listener, 1, 65535);
-        consoleHint = radio.hint("Start the Data Repeater and tune the radio in SDR Console.");
+        consoleHint = radio.hint("Start the Data Repeater in SDR Console. To tune from Morse Skimmer, configure the CAT tab.");
     }
 
     Page audio(*book, "Audio");
@@ -513,11 +513,11 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
 #ifdef _WIN32
     rig = cat.choice("OmniRig rig", {"Rig 1", "Rig 2"}, s.radio.rig - 1);
 #endif
-    auto* consoleCatHint = sdrConsole ? cat.hint("SDRConsole V3 supplies the center frequency through Data Repeater.") : nullptr;
-    auto* tciCatHint = cat.hint("TCI supplies the dial frequency and tuning controls.");
+    auto* consoleCatHint = sdrConsole ? cat.hint("CAT controls the dial. Data Repeater supplies the I/Q center frequency.") : nullptr;
+    auto* tciCatHint = cat.hint("TCI controls VFO A. TCI I/Q uses the DDS frequency as its center.");
     const auto showCatBackend = [&] {
         const auto choice = static_cast<RadioBackend>(backend->GetSelection());
-        const bool catEnabled = isLocalMode(currentMode());
+        const bool catEnabled = !isTciMode(currentMode());
         const bool networked = catEnabled && (choice == RadioBackend::Rigctld || choice == RadioBackend::Flrig);
         cat.showRow(backend, catEnabled);
         cat.showRow(host, networked);
@@ -749,7 +749,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
             next.centerHz = frequency;
             const auto choice = static_cast<RadioBackend>(backend->GetSelection());
             const auto hostname = host->GetValue().Trim().Trim(false);
-            if (isLocalMode(next.mode) && (choice == RadioBackend::Rigctld || choice == RadioBackend::Flrig) && hostname.empty()) {
+            if (!isTciMode(next.mode) && (choice == RadioBackend::Rigctld || choice == RadioBackend::Flrig) && hostname.empty()) {
                 book->SetSelection(2);
                 throw std::runtime_error("Enter the CAT server host.");
             }

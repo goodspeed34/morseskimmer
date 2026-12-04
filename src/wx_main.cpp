@@ -483,10 +483,11 @@ private:
             toolbar_->SetToolShortHelp(Capture, shownRunning_ ? "Stop receiver (F2)" : "Start receiver (F2)");
         }
         const auto* tci = receiver_.tci();
-        const auto frequency = console ? rfOrigin() : tciMode ? (tci ? tci->dialFrequency() : 0) : dial_;
+        const bool showCenter = console && settings_.radio.backend == RadioBackend::None;
+        const auto frequency = showCenter ? rfOrigin() : dialFrequency();
         dialButton_->SetLabel(frequency ? wxString::Format("%.3f kHz", frequency / 1000.0)
-                                        : wxString(console ? "Center frequency" : "Read dial"));
-        const bool canTune = !console && !pending_.valid() && (!tciMode || tci);
+                                        : wxString(showCenter ? "Center frequency" : "Read dial"));
+        const bool canTune = tciMode ? tci != nullptr : !showCenter && !pending_.valid();
         dialButton_->Enable(canTune);
         toolbar_->EnableTool(Tune, canTune);
     }
@@ -844,9 +845,17 @@ private:
         return settings_.lowerSideband ? -1 : 1;
     }
 
+    std::int64_t dialFrequency() const {
+        if (isTciMode(settings_.mode)) {
+            const auto* tci = receiver_.tci();
+            return tci ? tci->dialFrequency() : 0;
+        }
+        return catDial_;
+    }
+
     std::int64_t rfOrigin() const {
         if (settings_.mode == ReceiverMode::SdrConsole || settings_.mode == ReceiverMode::TciIq)
-            return receiver_.running() ? sdrCenter_ : 0;
+            return receiver_.running() ? streamCenterHz_ : 0;
         if (settings_.mode == ReceiverMode::TciAf) {
             const auto* tci = receiver_.tci();
             if (!tci || !tci->dialFrequency()) return 0;
@@ -857,7 +866,7 @@ private:
                 return tci->dialFrequency() - rfDirection() * settings_.pitch;
             return 0; // AF modes with both sidebands do not give an unambiguous RF frequency.
         }
-        const auto dial = dialReadFailed_ ? 0 : dial_;
+        const auto dial = dialReadFailed_ ? 0 : catDial_;
         if (settings_.mode == ReceiverMode::SdrIq) return settings_.centerHz ? settings_.centerHz : dial;
         return dial > settings_.pitch ? dial - rfDirection() * settings_.pitch : 0;
     }
@@ -930,8 +939,9 @@ private:
                 return std::tie(radio.backend, radio.host, radio.port, radio.rig);
             };
             if (radioOptions(previous.radio) != radioOptions(next.radio) ||
-                isLocalMode(next.mode) != isLocalMode(previous.mode)) {
-                dial_ = 0;
+                isTciMode(next.mode) != isTciMode(previous.mode)) {
+                catDial_ = 0;
+                dialReadFailed_ = false;
                 ++radioGeneration_;
             }
             settings_ = std::move(next);
@@ -1009,7 +1019,7 @@ private:
     }
 
     void finishTciStart() {
-        sdrCenter_ = connectingTci_->centerFrequency();
+        streamCenterHz_ = connectingTci_->centerFrequency();
         tciRevision_ = connectingTci_->tuningRevision();
         tciDial_ = connectingTci_->dialFrequency();
         const int rate = connectingTci_->sampleRate();
@@ -1028,7 +1038,7 @@ private:
             return;
         }
         if (settings_.mode == ReceiverMode::SdrConsole) {
-            sdrCenter_ = 0;
+            streamCenterHz_ = 0;
             auto stream = openSdrConsole(settings_.sdrConsole, settings_.sampleRate);
             receiver_.start(-1, settings_.mode, decoderRange(), decoderLimit(settings_.misc),
                             AudioSource::Recording, {}, settings_.sampleRate, std::move(stream));
@@ -1053,12 +1063,11 @@ private:
     }
 
     void request(std::int64_t hz, bool automatic = false, bool remote = false) {
-        if (pending_.valid()) return;
-        if (settings_.mode == ReceiverMode::SdrConsole) return;
         if (isTciMode(settings_.mode)) {
             if (auto* tci = receiver_.tci()) tci->requestFrequency(hz);
             return;
         }
+        if (pending_.valid()) return;
         if (settings_.radio.backend == RadioBackend::None) { setup(); return; }
         pending_ = std::async(std::launch::async, radioFrequency, settings_.radio, hz);
         pendingRadioGeneration_ = radioGeneration_;
@@ -1097,13 +1106,12 @@ private:
             if (name == "SKIMMER/QSY") {
                 const auto hz = frequency(1000);
                 if (!atEnd()) return "Usage: SKIMMER/QSY <kHz>";
-                if (settings_.mode == ReceiverMode::SdrConsole) return "Tune the radio in SDR Console.";
-                if (pending_.valid()) return "CAT request in progress.";
                 if (isTciMode(settings_.mode)) {
                     if (!receiver_.tci()) return "Start the TCI receiver before tuning.";
                     request(hz, false, true);
                     return "Tuning requested.";
                 }
+                if (pending_.valid()) return "CAT request in progress.";
                 if (settings_.radio.backend == RadioBackend::None) return "CAT is disabled.";
                 if (settings_.radio.backend == RadioBackend::OmniRig) return "Confirm OmniRig tuning in Morse Skimmer.";
                 request(hz, false, true);
@@ -1192,11 +1200,9 @@ private:
             case Waterfall: waterfallSettings(); break;
             case ReadDial: request(0); break;
             case Tune: {
-                if (pending_.valid()) break;
-                if (settings_.mode == ReceiverMode::SdrConsole) break;
-                if (isTciMode(settings_.mode) && !receiver_.tci()) break;
-                if (isLocalMode(settings_.mode) && settings_.radio.backend == RadioBackend::None) { setup(); break; }
-                const auto dial = receiver_.tci() ? receiver_.tci()->dialFrequency() : dial_;
+                if (isTciMode(settings_.mode) ? !receiver_.tci() : pending_.valid()) break;
+                if (!isTciMode(settings_.mode) && settings_.radio.backend == RadioBackend::None) { setup(); break; }
+                const auto dial = dialFrequency();
                 wxTextEntryDialog dialog(this, "Dial frequency (Hz)", "Tune Receiver",
                                          dial ? wxString::Format("%lld", static_cast<long long>(dial)) : wxString{});
                 setWindowTransitions(dialog, settings_.misc.disableAnimation);
@@ -1252,8 +1258,8 @@ private:
         try {
             if (settings_.mode == ReceiverMode::SdrConsole && receiver_.running()) {
                 const auto center = receiver_.centerFrequency();
-                if (center != sdrCenter_) {
-                    sdrCenter_ = center;
+                if (center != streamCenterHz_) {
+                    streamCenterHz_ = center;
                     receiver_.reset();
                     display_.clear();
                     applyDecodeRange();
@@ -1270,7 +1276,7 @@ private:
                 tci->service();
                 if (tciRevision_ != tci->tuningRevision()) {
                     tciRevision_ = tci->tuningRevision();
-                    sdrCenter_ = tci->centerFrequency();
+                    streamCenterHz_ = tci->centerFrequency();
                     receiver_.reset();
                     display_.clear();
                     applyDecodeRange();
@@ -1310,7 +1316,7 @@ private:
             try {
                 const auto updated = pending_.get();
                 if (pendingRadioGeneration_ == radioGeneration_) {
-                    dial_ = updated;
+                    catDial_ = updated;
                     dialReadFailed_ = false;
                     if (previousOrigin != rfOrigin()) applyDecodeRange(true);
                     if (!automaticRead_) message_ = "Dial ready";
@@ -1378,8 +1384,8 @@ private:
     std::optional<Channel> transcript_;
     std::vector<CallsignSpan> transcriptSpans_;
     std::future<std::int64_t> pending_;
-    std::int64_t dial_ = 0;
-    std::int64_t sdrCenter_ = 0, tciDial_ = 0;
+    std::int64_t catDial_ = 0;
+    std::int64_t streamCenterHz_ = 0, tciDial_ = 0;
     std::uint64_t tciRevision_ = 0;
     unsigned pendingRadioGeneration_ = 0, radioGeneration_ = 0;
     bool settingsOpen_ = false, automaticRead_ = false, quietRadioRequest_ = false, dialReadFailed_ = false;

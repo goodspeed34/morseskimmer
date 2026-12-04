@@ -84,7 +84,9 @@ build, extract that revision into `subprojects/libmorsedec` before setup.
    DLL on the **Radio** tab. **Auto-detect** clears the override.
    Start the radio and Data Repeater in SDR Console, then set
    the repeater host and TCP port in Morse Skimmer. The defaults are
-   `127.0.0.1:50050` and local UDP port `50051`. Tune the radio in SDR Console.
+   `127.0.0.1:50050` and local UDP port `50051`. To tune from Morse Skimmer,
+   configure the **CAT** backend separately. The waterfall follows the Data
+   Repeater center frequency.
    **TCI AF (SunSDR2 AF)** decodes the selected receiver’s audio from 100–3000 Hz.
    For CW, match the pitch and sideband to ExpertSDR. TCI reports the dial
    frequency and modulation for RF mapping.
@@ -176,8 +178,10 @@ It supports callsign login, optional password, fixed-column `DX de` spots
 with UTC timestamps, `SH/DX` history, and `BYE`. Use `SET/DX` or `SET/NODX`
 to control live delivery in the current session. Authorized logger commands include `SKIMMER/START`,
 `SKIMMER/STOP`, `SKIMMER/SETT`, `SKIMMER/STATUS`, `SKIMMER/LO_FREQ` for
-the SDR I/Q (IF) center frequency, and `SKIMMER/QSY` for rigctld or FLrig. OmniRig
-tuning uses the confirmation in the desktop app. Telnet uses unencrypted
+the SDR I/Q (IF) center frequency, and `SKIMMER/QSY` for TCI, rigctld, or FLrig.
+In TCI mode, QSY tunes VFO A. In SDRConsole V3 mode, QSY uses the configured
+CAT backend and the waterfall follows the Data Repeater center. OmniRig tuning
+uses the confirmation in the desktop app. Telnet uses unencrypted
 connections and its password is stored locally with the settings.
 
 The CW ruler stripe and decode filter use primary CW receive segments based on

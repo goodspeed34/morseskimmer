@@ -22,7 +22,8 @@ namespace ws = beast::websocket;
 using tcp = net::ip::tcp;
 using namespace std::chrono_literals;
 
-constexpr int initialDial = 14030000, initialDds = 14031000, nextDial = 14032000, nextDds = 14033000;
+constexpr int initialDial = 14030000, initialDds = 14031000, inBandDial = 14032000;
+constexpr int nextDial = 7020000, nextDds = 7021000;
 
 void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
@@ -76,7 +77,8 @@ private:
             if (const auto split = args.find(',', 2); split != std::string::npos) {
                 dial = std::stoi(args.substr(split + 1));
                 send("VFO:" + args + ";");
-                if (scripted && iq) send("DDS:" + args.substr(0, 1) + "," + std::to_string(nextDds) + ";");
+                if (scripted && iq && dial == nextDial)
+                    send("DDS:" + args.substr(0, 1) + "," + std::to_string(nextDds) + ";");
             } else {
                 send("VFO:" + args + "," + std::to_string(dial) + ";");
             }
@@ -223,6 +225,16 @@ void testCapture(bool iq) {
     require(std::abs(peakHz - (iq ? -1800 : 700)) < 140, "Spectrum peak has the wrong frequency.");
 
     auto* tci = receiver->tci();
+    if (iq) {
+        const auto revision = tci->tuningRevision();
+        tci->requestFrequency(inBandDial);
+        waitFor([&] {
+            tci->service();
+            return tci->dialFrequency() == inBandDial;
+        }, "In-band tuning did not move the VFO.");
+        require(tci->centerFrequency() == initialDds && tci->tuningRevision() == revision,
+                "Moving the VFO changed the I/Q center or reset the stream.");
+    }
     const auto revision = tci->tuningRevision();
     tci->requestFrequency(nextDial);
     waitFor([&] {
