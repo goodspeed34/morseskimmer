@@ -1,6 +1,9 @@
 msgid ""
 msgstr "Content-Type: text/plain; charset=UTF-8\nLanguage: zh_CN\nPlural-Forms: nplurals=1; plural=0;\n"
 
+msgid "Morse Skimmer"
+msgstr "Morse Skimmer"
+
 # Language menu
 msgid "System default"
 msgstr "跟随系统"
@@ -214,8 +217,8 @@ msgid "%.3f kHz"
 msgstr "%.3f kHz"
 
 # Main window and signal views
-msgid "Click the left scroll indicator to jump to a frequency. Right-drag, drag the ruler, or scroll to pan. Click a signal or callsign label to open its transcript."
-msgstr "点击左侧滚动指示条可跳转到相应频率。按住右键拖动、拖动频率刻度或滚动可浏览频率。点击信号或呼号标签可打开其解码文本。"
+msgid "Click the left scroll indicator to jump to a frequency. Right-drag, drag the ruler, or scroll to pan. Click a signal to open its transcript, or Shift-click to pin a frequency."
+msgstr "点击左侧滚动指示条可跳转到相应频率。按住右键拖动、拖动频率刻度或滚动可浏览频率。点击信号可打开解码文本，按住 Shift 点击可锁定频率。"
 
 msgid "Shows the selected signal's frequency, speed, and decoder state."
 msgstr "显示所选信号的频率、速度和解码器状态。"
@@ -310,6 +313,38 @@ msgstr "解码文本  |  %d Hz"
 #, c-format
 msgid "Transcript  |  %.3f kHz"
 msgstr "解码文本  |  %.3f kHz"
+
+msgid "Pin frequency"
+msgstr "锁定频率"
+
+msgid "Unpin frequency"
+msgstr "解除频率锁定"
+
+msgid "QSY"
+msgstr "转频"
+
+msgid "Tune the radio to the transcript frequency."
+msgstr "将电台转到当前解码文本所示的频率。"
+
+msgid "Tune the radio to the selected callsign's frequency."
+msgstr "将电台转到所选呼号的频率。"
+
+msgid "Waiting for signal"
+msgstr "等待信号"
+
+msgid "Outside decoding range"
+msgstr "超出解码频率范围"
+
+msgid "Multiple nearby signals"
+msgstr "附近有多个信号，等待确认"
+
+#, c-format
+msgid "Pinned  |  %.3f kHz"
+msgstr "已锁定  |  %.3f kHz"
+
+#, c-format
+msgid "Pinned  |  %d Hz"
+msgstr "已锁定  |  %d Hz"
 
 msgid "  |  %d WPM"
 msgstr "  |  %d WPM"
