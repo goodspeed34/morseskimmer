@@ -94,8 +94,8 @@ std::string utf8(const wxString& text) { return text.ToStdString(wxConvUTF8); }
 const std::map<wxString, wxString>& tooltips() {
     static const std::map<wxString, wxString> values{
         {"Mode", "Choose 3 kHz audio, SDR I/Q, ExpertSDR TCI, or SDR Console as the receiver source."},
-        {"CW pitch (Hz)", "Set the expected CW audio pitch; this also positions the audio filter and RF labels."},
-        {"Filter bandwidth (Hz, 0 = full)", "Limit audio decoding around the CW pitch. Use 0 to decode the full audio range."},
+        {"CW pitch (Hz)", "Enter the audio tone produced at the CAT dial frequency. Use 0 for an SSB receiver tuned to the carrier."},
+        {"Filter bandwidth (Hz, 0 = full)", "Limit audio decoding around the CW pitch. At 0 Hz pitch, the filter starts at the low end of the audio range. Use 0 bandwidth for the full range."},
         {"CW sideband", "Choose whether the CW signal is above or below the radio dial frequency."},
         {"I/Q center frequency (Hz)", "Set the RF center of an SDR I/Q stream, or leave blank to follow the CAT dial."},
         {"TCI host", "Enter the ExpertSDR computer name or IP address running the TCI server."},
@@ -276,7 +276,7 @@ AppSettings readAppSettings(const wxConfigBase& c) {
     const auto iqRate = c.ReadLong("/TCI/IQSampleRate", s.tci.iqSampleRate);
     if (supportsSampleRate(ReceiverMode::TciAf, afRate)) s.tci.afSampleRate = static_cast<int>(afRate);
     if (supportsSampleRate(ReceiverMode::TciIq, iqRate)) s.tci.iqSampleRate = static_cast<int>(iqRate);
-    s.pitch = integer("/Receiver/Pitch", s.pitch, 100, 3000);
+    s.pitch = integer("/Receiver/Pitch", s.pitch, 0, 3000);
     s.filterBandwidth = integer("/Receiver/FilterBandwidth", 0, 0, 2900);
     if (s.filterBandwidth > 0 && s.filterBandwidth < 200) s.filterBandwidth = 200;
     s.lowerSideband = c.ReadBool("/Receiver/LowerSideband", false);
@@ -409,7 +409,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
     auto* mode = radio.choice("Mode", modes, std::find(receiverModes.begin(), receiverModes.end(), selectedMode) -
                                              receiverModes.begin());
     const auto currentMode = [&] { return receiverModes.at(mode->GetSelection()); };
-    auto* pitch = radio.number("CW pitch (Hz)", s.pitch, 100, 3000);
+    auto* pitch = radio.number("CW pitch (Hz)", s.pitch, 0, 3000);
     auto* bandwidth = radio.number("Filter bandwidth (Hz, 0 = full)", s.filterBandwidth, 0, 2900);
     auto* sideband = radio.choice("CW sideband", {"Upper", "Lower"}, s.lowerSideband ? 1 : 0);
     auto* center = radio.text("I/Q center frequency (Hz)", s.centerHz ? wxString::Format("%lld",

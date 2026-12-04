@@ -836,11 +836,11 @@ msgstr "在设置中配置%s。"
 msgid "Choose 3 kHz audio, SDR I/Q, ExpertSDR TCI, or SDR Console as the receiver source."
 msgstr "选择 3 kHz 音频、SDR I/Q、ExpertSDR TCI 或 SDR Console 作为接收机来源。"
 
-msgid "Set the expected CW audio pitch; this also positions the audio filter and RF labels."
-msgstr "设置预期的 CW 音频音调；此设置也会影响音频滤波器和射频标签的位置。"
+msgid "Enter the audio tone produced at the CAT dial frequency. Use 0 for an SSB receiver tuned to the carrier."
+msgstr "输入 CAT 调谐频率对应的音频音调。使用 SSB 接收且调谐频率为载波频率时，请设为 0。"
 
-msgid "Limit audio decoding around the CW pitch. Use 0 to decode the full audio range."
-msgstr "限制 CW 音调附近的音频解码范围。设为 0 可解码整个音频范围。"
+msgid "Limit audio decoding around the CW pitch. At 0 Hz pitch, the filter starts at the low end of the audio range. Use 0 bandwidth for the full range."
+msgstr "限制 CW 音调附近的音频解码范围。音调为 0 Hz 时，滤波器从音频范围的低端开始。带宽设为 0 可解码整个音频范围。"
 
 msgid "Choose whether the CW signal is above or below the radio dial frequency."
 msgstr "选择 CW 信号位于电台拨盘频率的上方还是下方。"

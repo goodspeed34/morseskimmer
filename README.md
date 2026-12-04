@@ -101,7 +101,8 @@ packages include the Simplified Chinese translation.
    sample rate on **Radio**. The default endpoint is `127.0.0.1:40001`. Start
    the selected receiver in ExpertSDR before starting capture in Morse Skimmer.
    Set **Filter bandwidth** on the Radio tab to restrict the displayed and
-   decoded audio range around the CW pitch. Enter 0 for the full audio range.
+   decoded audio range around the CW pitch. At 0 Hz pitch, the filter starts
+   at the low end of the audio range. Enter 0 bandwidth for the full range.
    On Windows and Linux, choose **Desktop playback (loopback)** on **Audio**
    to capture the system mix from the default or a selected playback device.
    Linux uses PulseAudio or PipeWire with `pipewire-pulse`.
@@ -130,7 +131,10 @@ packages include the Simplified Chinese translation.
    below. Click **Read dial** to read the dial or press **Ctrl+F** to enter a
    frequency in hertz. When a 3 kHz radio is receiving with a network output
    or CW-only decoding enabled, the app also polls CAT for the dial frequency.
-   Set the radio's CW pitch and sideband on **Radio** to map audio tones to RF.
+   On **Radio**, set the sideband and enter the audio tone produced by a
+   signal at the CAT dial frequency. Use 0 Hz pitch for USB or LSB with the
+   dial at the carrier frequency. In CW mode, match the radio's pitch so a
+   tone at that pitch maps to the CAT dial frequency.
 4. Press **F3** to open the separate Band Scope window. Click the left scroll
    indicator to jump to a frequency. Right-drag the waterfall, drag the
    frequency ruler, or scroll over the bandmap to pan. Resizing changes the visible

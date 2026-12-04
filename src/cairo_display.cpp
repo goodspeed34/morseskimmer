@@ -13,7 +13,6 @@
 namespace {
 constexpr std::uint32_t cwSpanColor = 0x53b88d;
 constexpr std::uint32_t cwScrollMarkerColor = 0x9870d6;
-constexpr std::uint32_t selectedColor = 0xffc167;
 constexpr std::uint32_t normalLabelColor = 0x19363c;
 
 void selectWaterfallFont(cairo_t* cr) {
@@ -379,10 +378,6 @@ void SignalDisplay::paintOverlay(cairo_t* cr, BandmapLayout layout, ReceiverBand
     if (options.pinnedHz || chosen != channels.end()) {
         const int y = view.yAt(options.pinnedHz ? *options.pinnedHz : chosen->hz);
         if (y >= view.top && y < view.bottom) {
-            color(cr, selectedColor);
-            cairo_move_to(cr, layout.left, y + 0.5);
-            cairo_line_to(cr, layout.waterfallRight, y + 0.5);
-            cairo_stroke(cr);
             color(cr, readableAccent(colors.highlight, colors, 3));
             cairo_move_to(cr, layout.waterfallRight, y + 0.5);
             cairo_line_to(cr, layout.scaleRight, y + 0.5);

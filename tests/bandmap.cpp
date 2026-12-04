@@ -302,12 +302,18 @@ void verify() {
     check(small.pixel(402, f.yAt(1700)) == 0x2869b1, "Locked decoding uses the wrong marker.");
     check(small.pixel(402, f.yAt(1850)) == 0x9a6400, "Acquisition uses the wrong marker.");
     check(selected.pixel(402, f.yAt(800)) == 0x677783, "Selection masked the decoder's current state.");
-    check(selected.pixel(100, f.yAt(800)) == 0xffc167, "Selection is out of alignment.");
     Canvas pinned;
     BandmapLabelOptions pinOptions;
     pinOptions.pinnedHz = 800;
     display.paintOverlay(pinned.painter.get(), compact, band, {}, 0, true, pinOptions);
-    check(pinned.pixel(100, f.yAt(800)) == 0xffc167, "A pin vanished when there was no active channel.");
+    const int markerY = f.yAt(800);
+    for (const auto* marked : {&selected, &pinned}) {
+        const int rulerX = compact.scaleRight - 5;
+        check(marked->pixel(rulerX, markerY) != small.pixel(rulerX, markerY),
+              "The selected or pinned frequency marker is missing from the ruler.");
+        for (int x = compact.left; x < compact.waterfallRight; ++x)
+            check(marked->pixel(x, markerY) == small.pixel(x, markerY), "A frequency marker crossed the waterfall.");
+    }
     const auto sample = [&](BandmapLayout layout, int ago) {
         const int x = layout.waterfallRight - ago;
         for (auto span : display.historySpans(layout.left, layout.waterfallRight)) {

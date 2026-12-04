@@ -85,8 +85,9 @@ ReceiverBand filterBand(const AppSettings& settings) {
 ReceiverBand filterBand(const AppSettings& settings, ReceiverBand band) {
     if (isAudioMode(settings.mode) && settings.filterBandwidth > 0) {
         const int half = settings.filterBandwidth / 2;
-        band.low = std::max(band.low, settings.pitch - half);
-        band.high = std::min(band.high, settings.pitch + settings.filterBandwidth - half);
+        const int start = settings.pitch == 0 ? band.low : settings.pitch - half;
+        band.low = std::max(band.low, start);
+        band.high = std::min(band.high, start + settings.filterBandwidth);
     }
     return band;
 }

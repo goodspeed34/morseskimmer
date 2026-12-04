@@ -1181,11 +1181,12 @@ private:
 
     void updateChannels(std::vector<Channel> next) {
         const auto origin = rfOrigin();
+        const auto direction = rfDirection();
         for (auto& channel : next) {
             channel.verifiedCalls.clear();
             channel.callsigns.clear();
             channel.labelColor = 0x19363c;
-            const auto hz = origin ? origin + rfDirection() * channel.hz : 0;
+            const auto hz = origin ? origin + direction * channel.hz : 0;
             for (auto entry = channel.decodedCalls.rbegin(); entry != channel.decodedCalls.rend(); ++entry) {
                 const auto call = normalizeCall(std::string(entry->word.begin(), entry->word.end()));
                 if (!acceptsCall(settings_.calls.level, call, entry->clearCopies, masterCalls_)) continue;
@@ -1238,20 +1239,25 @@ private:
             }
             updateTranscript();
         }
-        if (listChanged) updateCalls();
+        if (listChanged || callsRfMapping_ != std::pair{origin, direction}) updateCalls();
         if (countChanged) status();
         if (overlayChanged) chart_->refreshOverlay();
     }
 
     void updateCalls() {
         if (!visible(calls_)) return;
+        const auto origin = rfOrigin();
+        const auto direction = rfDirection();
+        callsRfMapping_ = {origin, direction};
         long selected = callsList_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
         const auto id = selected >= 0 ? callsList_->GetItemData(selected) : 0;
         callsList_->Freeze();
         callsList_->DeleteAllItems();
         for (const auto& channel : channels_) {
             if (channel.callsigns.empty()) continue;
-            const auto row = callsList_->InsertItem(callsList_->GetItemCount(), wxString::Format("%d", channel.hz));
+            const auto hz = origin ? origin + direction * channel.hz : 0;
+            const auto frequency = wxString::Format("%lld", static_cast<long long>(hz > 0 ? hz : channel.hz));
+            const auto row = callsList_->InsertItem(callsList_->GetItemCount(), frequency);
             callsList_->SetItem(row, 1, wxString(channel.callsigns));
             const auto color = wxColour(channel.labelColor >> 16, (channel.labelColor >> 8) & 255,
                                        channel.labelColor & 255);
@@ -1989,6 +1995,7 @@ private:
     bool shownRunning_ = false;
     wxFrame *scope_ = nullptr, *calls_ = nullptr;
     wxListCtrl* callsList_ = nullptr;
+    std::pair<std::int64_t, int> callsRfMapping_{0, 1};
     wxButton* callsQsyButton_ = nullptr;
     wxPanel* transcriptPane_ = nullptr;
     wxPanel* bandmapHeading_ = nullptr;
