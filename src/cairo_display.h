@@ -17,6 +17,7 @@ struct FrequencyView {
     int hzPerPixel = 8;
     int yAt(int hz) const;
     int hzAt(int y) const;
+    void fitToBand(ReceiverBand band, std::optional<int> center = {});
 };
 
 struct BandmapLayout {
@@ -102,4 +103,5 @@ private:
 };
 
 void paintBandScope(cairo_t* cr, int width, int height, ReceiverBand band,
-                    const Receiver::Spectrum& spectrum, std::optional<int> selected, bool live, CanvasColors colors);
+                    const Receiver::Spectrum& spectrum, std::optional<int> selected, bool live, CanvasColors colors,
+                    std::optional<ReceiverBand> viewport = {});

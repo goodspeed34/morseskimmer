@@ -19,6 +19,7 @@
 #include <wx/rawbmp.h>
 #include <wx/spinctrl.h>
 #include <wx/stdpaths.h>
+#include <wx/tglbtn.h>
 #include <wx/translation.h>
 
 #include <algorithm>
@@ -49,6 +50,16 @@ constexpr int waterfallBottomInset = 8;
 constexpr int mainWindowMinWidth = 620;
 constexpr int mainWindowMinHeight = 380;
 constexpr int transcriptPinToleranceHz = 50;
+constexpr int callsignMatchToleranceHz = 50;
+
+struct CallsignPresence {
+    std::uint64_t id, generation, channelId;
+    std::wstring call;
+    int offset;
+    std::int64_t rfHz;
+    unsigned color;
+    std::chrono::steady_clock::time_point lastHeard;
+};
 
 struct FrequencyPin {
     FrequencyPin(int offset, ReceiverMode mode, std::int64_t rfHz, std::uint64_t generation)
@@ -497,21 +508,26 @@ public:
 
         transcriptPane_ = new wxPanel(body);
         auto* transcriptLayout = new wxBoxSizer(wxVERTICAL);
-        transcriptHeading_ = new wxStaticText(transcriptPane_, wxID_ANY, "");
-        transcriptHeading_->SetToolTip(_("Shows the selected signal's frequency, speed, and decoder state."));
+        auto* transcriptHeading = new wxStaticText(transcriptPane_, wxID_ANY, _("Transcript"));
         auto* transcriptHeader = new wxBoxSizer(wxHORIZONTAL);
-        transcriptHeader->Add(transcriptHeading_, 1, wxALIGN_CENTER_VERTICAL);
+        transcriptHeader->Add(transcriptHeading, 1, wxALIGN_CENTER_VERTICAL);
         pinButton_ = new wxButton(transcriptPane_, wxID_ANY, _("Pin frequency"));
         pinButton_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
             if (frequencyPin_) clearFrequencyPin();
             else if (transcript_) pinFrequency(transcript_->hz, transcriptRfHz_, &*transcript_);
         });
         transcriptHeader->Add(pinButton_, 0, wxLEFT, 6);
+        followVfoButton_ = new wxToggleButton(transcriptPane_, wxID_ANY, _("Follow VFO"));
+        followVfoButton_->SetToolTip(_("Follow the radio's VFO frequency in the transcript as you tune."));
+        followVfoButton_->Bind(wxEVT_TOGGLEBUTTON, [this](wxCommandEvent& event) { setVfoFollow(event.IsChecked()); });
+        transcriptHeader->Add(followVfoButton_, 0, wxLEFT, 6);
         transcriptQsyButton_ = new wxButton(transcriptPane_, wxID_ANY, _("QSY"));
         transcriptQsyButton_->SetToolTip(_("Tune the radio to the transcript frequency."));
         transcriptQsyButton_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { qsy(transcriptFrequency(), this); });
         transcriptHeader->Add(transcriptQsyButton_, 0, wxLEFT, 6);
         transcriptLayout->Add(transcriptHeader, 0, wxEXPAND | wxBOTTOM, 4);
+        transcriptDetails_ = new wxStaticText(transcriptPane_, wxID_ANY, "");
+        transcriptLayout->Add(transcriptDetails_, 0, wxEXPAND | wxBOTTOM, 4);
         transcriptText_ = new wxTextCtrl(transcriptPane_, wxID_ANY, {}, wxDefaultPosition, wxSize(-1, 66),
                                         wxTE_MULTILINE | wxTE_READONLY | wxTE_RICH2);
         transcriptText_->SetFont(wxFontInfo(11).Family(wxFONTFAMILY_TELETYPE));
@@ -527,10 +543,10 @@ public:
         transcriptLayout->Add(transcriptText_, 1, wxEXPAND);
         transcriptPane_->SetSizer(transcriptLayout);
         col->Add(transcriptPane_, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 10);
-        transcriptPane_->Hide();
         auto* root = new wxBoxSizer(wxVERTICAL);
         root->Add(body, 1, wxEXPAND);
         SetSizer(root);
+        updateTranscript(true);
         auto* statusBar = CreateStatusBar(5);
         const int widths[] = {FromDIP(140), FromDIP(120), -1, FromDIP(110), FromDIP(148)};
         SetStatusWidths(5, widths);
@@ -837,6 +853,10 @@ private:
         return receiverBand(settings_.mode, rate);
     }
 
+    std::optional<int> followedVfoOffset() const {
+        return followVfo_ ? pinnedOffset() : std::nullopt;
+    }
+
     void updateView(int width, int height) {
         const auto band = receiverCoverage();
         if (band != waterfallBand_) {
@@ -883,8 +903,10 @@ private:
         } else if (scaleChanged) {
             frequency.bottomHz = centerHz - span / 2;
         }
-        frequency.bottomHz = std::clamp(frequency.bottomHz, band.low, std::max(band.low, band.high - span));
+        viewedVfoOffset_ = followedVfoOffset();
+        frequency.fitToBand(band, viewedVfoOffset_);
         chart_->setView(plot_, band);
+        if (followVfo_ && visible(scope_)) scopeChart_->Refresh(false);
         if (!heightLimitPending_) {
             heightLimitPending_ = true;
             CallAfter([this] {
@@ -998,6 +1020,7 @@ private:
     void pinFrequency(int hz, std::int64_t rfHz, const Channel* selected = nullptr) {
         const bool wasLive = transcriptLive_;
         const auto snapshot = selected ? std::optional<Channel>(*selected) : std::nullopt;
+        if (followVfo_) setVfoFollow(false);
         clearFrequencyPin();
         frequencyPin_.emplace(hz, settings_.mode, rfHz, receiver_.decoderGeneration());
         auto& pin = *frequencyPin_;
@@ -1008,9 +1031,6 @@ private:
             if (!wasLive) pin.seen.clear();
         }
         syncFrequencyPin();
-        pinButton_->SetLabel(_("Unpin frequency"));
-        transcriptPane_->Show();
-        transcriptPane_->GetParent()->Layout();
         updateTranscript(true);
         chart_->refreshOverlay();
     }
@@ -1025,7 +1045,6 @@ private:
         transcript_ = std::move(pin.history);
         transcriptLive_ = false;
         frequencyPin_.reset();
-        pinButton_->SetLabel(_("Pin frequency"));
         updateTranscript(true);
         chart_->refreshOverlay();
     }
@@ -1047,6 +1066,10 @@ private:
         const auto anchor = pinnedOffset();
         const auto range = decoderRange();
         if (!receiver_.running() || blind_) return;
+        if (followVfo_ && !rfOrigin()) {
+            pin.status = _("Waiting for RF reference");
+            return;
+        }
         if (!anchor || !range || *anchor < range->first || *anchor >= range->second) {
             receiver_.unpinDecoder();
             pin.finishSegment();
@@ -1054,6 +1077,7 @@ private:
             pin.status = _("Outside decoding range");
             return;
         }
+        if (followVfo_) pin.offset = *anchor;
         const auto nearby = [&](const Channel& channel) {
             return std::abs(channel.hz - *anchor) <= transcriptPinToleranceHz;
         };
@@ -1104,34 +1128,72 @@ private:
         }
     }
 
+    void setVfoFollow(bool enabled) {
+        followVfo_ = enabled;
+        followVfoButton_->SetValue(enabled);
+        if (enabled) {
+            clearFrequencyPin();
+            transcript_.reset();
+            transcriptLive_ = false;
+            nextDialRead_ = {};
+            if (updateVfoTarget() && frequencyPin_) syncFrequencyPin();
+        } else {
+            clearFrequencyPin();
+        }
+        updateTranscript(true);
+        chart_->refreshOverlay();
+        if (visible(scope_)) scopeChart_->Refresh(false);
+    }
+
+    bool updateVfoTarget() {
+        if (!followVfo_) return false;
+        const auto dial = receiver_.running() && (isTciMode(settings_.mode) || !dialReadFailed_)
+                        ? dialFrequency() : 0;
+        const auto previous = frequencyPin_ ? frequencyPin_->rfHz : 0;
+        if (dial == previous) return false;
+        receiver_.unpinDecoder();
+        frequencyPin_.reset();
+        transcript_.reset();
+        transcriptLive_ = false;
+        if (dial > 0) frequencyPin_.emplace(0, settings_.mode, dial, receiver_.decoderGeneration());
+        return true;
+    }
+
     void updateTranscript(bool force = false) {
-        if (!transcript_ && !frequencyPin_) return;
-        if (!frequencyPin_ && transcriptLive_) {
+        if (!frequencyPin_ && transcript_ && transcriptLive_) {
             const auto origin = rfOrigin();
             transcriptRfHz_ = origin ? origin + rfDirection() * transcript_->hz : 0;
         }
-        const auto rfHz = frequencyPin_ ? frequencyPin_->rfHz : transcriptRfHz_;
-        transcriptQsyButton_->Enable(canQsy(rfHz));
-        const int hz = frequencyPin_ ? frequencyPin_->offset : transcript_->hz;
-        auto title = frequencyPin_
-            ? (rfHz ? wxString::Format(_("Pinned  |  %.3f kHz"), rfHz / 1000.0)
-                    : wxString::Format(_("Pinned  |  %d Hz"), hz))
-            : (rfHz ? wxString::Format(_("Transcript  |  %.3f kHz"), rfHz / 1000.0)
-                    : wxString::Format(_("Transcript  |  %d Hz"), hz));
-        const int wpm = frequencyPin_ ? (frequencyPin_->current ? frequencyPin_->current->wpm : 0) : transcript_->wpm;
-        if (wpm > 0) title += wxString::Format(_("  |  %d WPM"), wpm);
-        const auto state = frequencyPin_ ? frequencyPin_->status :
-            (transcriptLive_ ? wxGetTranslation(wxString::FromUTF8(channelStateName(transcript_->state)))
-                             : wxString(_("Signal ended")));
-        title += "  |  " + state;
-        if (title != transcriptHeading_->GetLabel()) transcriptHeading_->SetLabel(title);
+        const auto rfHz = frequencyPin_ ? frequencyPin_->rfHz : transcript_ ? transcriptRfHz_ : 0;
+        const auto pinLabel = frequencyPin_ && !followVfo_ ? _("Unpin frequency") : _("Pin frequency");
+        if (pinLabel != pinButton_->GetLabel()) pinButton_->SetLabel(pinLabel);
+        pinButton_->Enable(!followVfo_ && (frequencyPin_ || transcript_));
+        transcriptQsyButton_->Enable(canQsy(transcriptFrequency()));
+        const wxString missing = wxS("—");
+        auto frequency = missing;
+        auto state = followVfo_ ? _("Waiting for VFO") : _("No signal selected");
+        int wpm = 0;
+        if (frequencyPin_) {
+            frequency = wxString::Format(_("%d Hz"), frequencyPin_->offset);
+            state = frequencyPin_->status;
+            if (frequencyPin_->current) wpm = frequencyPin_->current->wpm;
+        } else if (transcript_) {
+            frequency = wxString::Format(_("%d Hz"), transcript_->hz);
+            wpm = transcript_->wpm;
+            state = transcriptLive_ ? wxGetTranslation(wxString::FromUTF8(channelStateName(transcript_->state)))
+                                    : _("Signal ended");
+        }
+        if (rfHz) frequency = wxString::Format(_("%.3f kHz"), rfHz / 1000.0);
+        const auto speed = wpm > 0 ? wxString::Format(_("%d WPM"), wpm) : missing;
+        const auto details = wxString::Format(_("Frequency: %s  |  Speed: %s  |  Status: %s"), frequency, speed, state);
+        if (details != transcriptDetails_->GetLabel()) transcriptDetails_->SetLabel(details);
         if (!force && wxWindow::FindFocus() == transcriptText_) return;
         Channel pinnedOutput{};
         if (frequencyPin_) {
             pinnedOutput = frequencyPin_->history;
             frequencyPin_->appendCurrent(pinnedOutput);
         }
-        const auto& channel = frequencyPin_ ? pinnedOutput : *transcript_;
+        const auto& channel = !frequencyPin_ && transcript_ ? *transcript_ : pinnedOutput;
         const wxString text(channel.text);
         const bool textChanged = transcriptText_->GetValue() != text;
         if (!textChanged && transcriptSpans_ == channel.callsignSpans) return;
@@ -1148,7 +1210,7 @@ private:
     }
 
     void select(std::uint64_t id, bool reveal = false) {
-        if (frequencyPin_ && id) return;
+        if ((frequencyPin_ || followVfo_) && id) return;
         clearFrequencyPin();
         if (!id) {
             transcript_.reset();
@@ -1165,8 +1227,6 @@ private:
                                            rfOrigin() + rfDirection() * channel->hz);
             }
         }
-        transcriptPane_->Show(transcript_.has_value());
-        transcriptPane_->GetParent()->Layout();
         updateQsyControls();
         updateTranscript(true);
         if (transcript_ && reveal) {
@@ -1182,7 +1242,18 @@ private:
     void updateChannels(std::vector<Channel> next) {
         const auto origin = rfOrigin();
         const auto direction = rfDirection();
+        const auto generation = receiver_.decoderGeneration();
+        if (callsGeneration_ != generation) {
+            callsGeneration_ = generation;
+            callsSeen_.clear();
+        }
+        std::map<std::uint64_t, std::map<std::string, std::uint64_t>> nextSeen;
+        const auto now = std::chrono::steady_clock::now();
+        auto* spotTci = settings_.network.tciSpots ? receiver_.tci() : nullptr;
+        bool callsChanged = false;
         for (auto& channel : next) {
+            auto previous = callsSeen_.extract(channel.id);
+            if (!previous.empty()) nextSeen.insert(std::move(previous));
             channel.verifiedCalls.clear();
             channel.callsigns.clear();
             channel.labelColor = 0x19363c;
@@ -1205,8 +1276,16 @@ private:
                 channel.verifiedCalls += entry->word;
                 channel.callsigns += entry->word;
                 network_.spot(call, hz, channel.snr, channel.wpm, entry->cq, entry->de);
+                auto& seen = nextSeen[channel.id];
+                const auto prior = seen.find(call);
+                const bool newDecode = prior == seen.end() || entry->lastClearOrdinal > prior->second;
+                if (newDecode) seen[call] = entry->lastClearOrdinal;
+                if (spotTci && newDecode && (!settings_.network.cqOnly || entry->cq))
+                    spotTci->sendSpot(call, hz, channel.snr, channel.wpm, entry->cq, entry->de);
+                callsChanged |= rememberCall(entry->word, channel, hz, generation, now, newDecode);
             }
         }
+        callsSeen_ = std::move(nextSeen);
         const bool countChanged = channels_.size() != next.size();
         const bool overlayChanged = countChanged || !std::equal(next.begin(), next.end(), channels_.begin(),
             [options = labelOptions()](const Channel& a, const Channel& b) {
@@ -1216,15 +1295,12 @@ private:
                        (options.mode != BandmapLabelMode::RawText ||
                         (a.text == b.text && a.callsignSpans == b.callsignSpans));
             });
-        const bool listChanged = countChanged || !std::equal(next.begin(), next.end(), channels_.begin(),
-            [](const Channel& a, const Channel& b) {
-                return a.id == b.id && a.hz == b.hz && a.callsigns == b.callsigns && a.labelColor == b.labelColor;
-            });
         channels_ = std::move(next);
+        const bool targetChanged = updateVfoTarget();
         if (frequencyPin_) {
             const auto previousId = frequencyPin_->decoderId;
             syncFrequencyPin();
-            updateTranscript();
+            updateTranscript(targetChanged);
             if (previousId != frequencyPin_->decoderId) chart_->refreshOverlay();
         } else if (const auto selected = liveId()) {
             const auto channel = std::find_if(channels_.begin(), channels_.end(),
@@ -1238,32 +1314,69 @@ private:
                 }
             }
             updateTranscript();
-        }
-        if (listChanged || callsRfMapping_ != std::pair{origin, direction}) updateCalls();
+        } else if (targetChanged) updateTranscript(true);
+        if (callsChanged) updateCalls();
         if (countChanged) status();
-        if (overlayChanged) chart_->refreshOverlay();
+        if (overlayChanged || targetChanged) chart_->refreshOverlay();
+        if (targetChanged && visible(scope_)) scopeChart_->Refresh(false);
+    }
+
+    bool rememberCall(const std::wstring& call, const Channel& channel, std::int64_t hz, std::uint64_t generation,
+                      std::chrono::steady_clock::time_point now, bool newDecode) {
+        const auto row = std::find_if(callsPresence_.begin(), callsPresence_.end(), [&](const CallsignPresence& row) {
+            if (row.call != call) return false;
+            const bool sameChannel = row.generation == generation && row.channelId == channel.id;
+            if (!newDecode && !sameChannel) return false;
+            if (row.rfHz > 0 && hz > 0) return std::abs(row.rfHz - hz) <= callsignMatchToleranceHz;
+            return sameChannel || (row.rfHz <= 0 && hz <= 0 && row.generation == generation &&
+                                   std::abs(row.offset - channel.hz) <= callsignMatchToleranceHz);
+        });
+        if (row == callsPresence_.end()) {
+            if (!newDecode) return false;
+            callsPresence_.push_back({++nextCallId_, generation, channel.id, call, channel.hz, hz, channel.labelColor, now});
+            return true;
+        }
+        if (newDecode) {
+            row->lastHeard = now;
+            row->generation = generation;
+            row->channelId = channel.id;
+        }
+        const auto frequency = hz > 0 && (newDecode || row->rfHz <= 0) ? hz : row->rfHz;
+        const auto offset = newDecode ? channel.hz : row->offset;
+        const bool changed = row->offset != offset || row->rfHz != frequency || row->color != channel.labelColor;
+        row->offset = offset;
+        row->rfHz = frequency;
+        row->color = channel.labelColor;
+        return changed;
+    }
+
+    void expireCalls(std::chrono::steady_clock::time_point now) {
+        const auto cutoff = now - std::chrono::seconds(settings_.calls.holdSeconds);
+        const auto expired = std::remove_if(callsPresence_.begin(), callsPresence_.end(),
+                                            [cutoff](const CallsignPresence& row) { return row.lastHeard <= cutoff; });
+        if (expired == callsPresence_.end()) return;
+        callsPresence_.erase(expired, callsPresence_.end());
+        updateCalls();
     }
 
     void updateCalls() {
         if (!visible(calls_)) return;
-        const auto origin = rfOrigin();
-        const auto direction = rfDirection();
-        callsRfMapping_ = {origin, direction};
         long selected = callsList_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
         const auto id = selected >= 0 ? callsList_->GetItemData(selected) : 0;
+        std::sort(callsPresence_.begin(), callsPresence_.end(), [](const auto& a, const auto& b) {
+            return std::tie(a.rfHz, a.offset, a.call) < std::tie(b.rfHz, b.offset, b.call);
+        });
         callsList_->Freeze();
         callsList_->DeleteAllItems();
-        for (const auto& channel : channels_) {
-            if (channel.callsigns.empty()) continue;
-            const auto hz = origin ? origin + direction * channel.hz : 0;
-            const auto frequency = wxString::Format("%lld", static_cast<long long>(hz > 0 ? hz : channel.hz));
+        for (const auto& presence : callsPresence_) {
+            const auto frequency = wxString::Format("%lld", static_cast<long long>(
+                presence.rfHz > 0 ? presence.rfHz : presence.offset));
             const auto row = callsList_->InsertItem(callsList_->GetItemCount(), frequency);
-            callsList_->SetItem(row, 1, wxString(channel.callsigns));
-            const auto color = wxColour(channel.labelColor >> 16, (channel.labelColor >> 8) & 255,
-                                       channel.labelColor & 255);
+            callsList_->SetItem(row, 1, wxString(presence.call));
+            const auto color = wxColour(presence.color >> 16, (presence.color >> 8) & 255, presence.color & 255);
             callsList_->SetItemTextColour(row, color.ChangeLightness(wxSystemSettings::GetAppearance().IsDark() ? 165 : 100));
-            callsList_->SetItemPtrData(row, static_cast<wxUIntPtr>(channel.id));
-            if (id == channel.id) callsList_->SetItemState(row, wxLIST_STATE_SELECTED, wxLIST_STATE_SELECTED);
+            callsList_->SetItemPtrData(row, static_cast<wxUIntPtr>(presence.id));
+            if (id == presence.id) callsList_->SetItemState(row, wxLIST_STATE_SELECTED, wxLIST_STATE_SELECTED);
         }
         callsList_->Thaw();
         updateQsyControls();
@@ -1281,20 +1394,29 @@ private:
             setWindowTransitions(*window, settings_.misc.disableAnimation);
             if (scope) {
                 scopeChart_ = new Chart(window, [this](auto* cr, int w, int h, CanvasColors colors) {
-                    paintBandScope(cr, w, h, receiverCoverage(), filteredSpectrum(receiver_.spectrum()),
+                    const auto band = receiverCoverage();
+                    const auto& view = plot_.frequency;
+                    std::optional<ReceiverBand> viewport;
+                    if (viewedVfoOffset_ && view.bottom - view.top > 1)
+                        viewport = ReceiverBand{view.bottomHz, view.hzAt(view.top), band.tick};
+                    paintBandScope(cr, w, h, band, filteredSpectrum(receiver_.spectrum()),
                                    frequencyPin_ ? pinnedOffset() : liveId() ? std::optional<int>(transcript_->hz) : std::nullopt,
                                    receiver_.running(),
-                                   colors);
+                                   colors, viewport);
                 });
                 scopeChart_->SetToolTip(_("Band Scope shows the receiver spectrum; the marker identifies the selected signal."));
             } else {
                 callsList_ = new wxListCtrl(window, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                                             wxLC_REPORT | wxLC_SINGLE_SEL);
-                callsList_->SetToolTip(_("Activate a row to select the signal and show its live transcript."));
+                callsList_->SetToolTip(_("Activate a row to open its transcript while the signal is still being decoded."));
                 callsList_->InsertColumn(0, _("Frequency (Hz)"), wxLIST_FORMAT_LEFT, 105);
                 callsList_->InsertColumn(1, _("Callsigns"), wxLIST_FORMAT_LEFT, 205);
                 callsList_->Bind(wxEVT_LIST_ITEM_ACTIVATED, [this](wxListEvent& e) {
-                    select(callsList_->GetItemData(e.GetIndex()), true);
+                    const auto* presence = callPresenceAt(e.GetIndex());
+                    if (presence && presence->generation == receiver_.decoderGeneration() &&
+                        std::any_of(channels_.begin(), channels_.end(), [&](const Channel& channel) {
+                            return channel.id == presence->channelId;
+                        })) select(presence->channelId, true);
                 });
                 const auto selectionChanged = [this](wxListEvent& event) {
                     event.Skip();
@@ -1607,18 +1729,22 @@ private:
         updateQsyControls();
     }
 
+    const CallsignPresence* callPresenceAt(long row) const {
+        if (row < 0) return nullptr;
+        const auto id = callsList_->GetItemData(row);
+        const auto found = std::find_if(callsPresence_.begin(), callsPresence_.end(),
+                                        [id](const CallsignPresence& item) { return item.id == id; });
+        return found != callsPresence_.end() ? &*found : nullptr;
+    }
+
     std::int64_t selectedCallFrequency() const {
         if (!callsList_) return 0;
-        const auto origin = rfOrigin();
-        const auto row = callsList_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
-        if (!origin || row < 0) return 0;
-        const auto id = callsList_->GetItemData(row);
-        const auto channel = std::find_if(channels_.begin(), channels_.end(),
-                                          [id](const Channel& item) { return item.id == id; });
-        return channel == channels_.end() ? 0 : origin + rfDirection() * channel->hz;
+        const auto* presence = callPresenceAt(callsList_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED));
+        return presence ? presence->rfHz : 0;
     }
 
     std::int64_t transcriptFrequency() const {
+        if (followVfo_) return 0;
         if (frequencyPin_) return frequencyPin_->rfHz;
         if (!transcript_) return 0;
         if (!transcriptLive_) return transcriptRfHz_;
@@ -1778,8 +1904,15 @@ private:
                 blind_ = !blind_;
                 updateChannels({});
                 break;
-            case Clear: receiver_.reset(); display_.clear(); updateChannels({}); select(0); break;
-            case DeleteLabels: receiver_.resetDecoders(); updateChannels({}); break;
+            case Clear:
+            case DeleteLabels:
+                if (action == Clear) { receiver_.reset(); display_.clear(); }
+                else receiver_.resetDecoders();
+                callsPresence_.clear();
+                updateCalls();
+                updateChannels({});
+                if (action == Clear) select(0);
+                break;
             case LanguageSystem:
             case LanguageEnglish:
             case LanguageChinese: {
@@ -1798,7 +1931,10 @@ private:
                 }
                 break;
             }
-            case Collapse: select(0); return;
+            case Collapse:
+                if (followVfo_) setVfoFollow(false);
+                select(0);
+                return;
             case Setup: if (!settingsOpen_ && (!pending_.valid() || automaticRead_)) setup(); break;
             case Waterfall: waterfallSettings(); break;
             case ReadDial: request(0); break;
@@ -1864,6 +2000,7 @@ private:
         network_.poll([this](const std::string& command) { return networkCommand(command); });
         if (network_.users() != before) status();
         const auto now = std::chrono::steady_clock::now();
+        expireCalls(now);
         try {
             if (settings_.mode == ReceiverMode::SdrConsole && receiver_.running()) {
                 const auto info = receiver_.spectrumInfo();
@@ -1957,14 +2094,22 @@ private:
                 sendQsy(hz, this);
             updateQsyControls();
         }
-        const bool autoReadDial = (settings_.mode == ReceiverMode::SdrIq && settings_.centerHz == 0) ||
+        const bool autoReadDial = (followVfo_ && !isTciMode(settings_.mode)) ||
+            (settings_.mode == ReceiverMode::SdrIq && settings_.centerHz == 0) ||
             (settings_.mode == ReceiverMode::Audio &&
              (network_.listening() || settings_.network.spectrum || settings_.misc.cwOnly));
         if (autoReadDial && !settingsOpen_ && !pending_.valid() && now >= nextDialRead_ &&
             receiver_.running() && settings_.radio.backend != RadioBackend::None) {
             request(0, true);
         }
-        if (plot_.rfCenterHz != waterfallCenterHz() || receiverCoverage() != waterfallBand_) {
+        if (updateVfoTarget()) {
+            if (frequencyPin_) syncFrequencyPin();
+            updateTranscript(true);
+            chart_->refreshOverlay();
+            if (visible(scope_)) scopeChart_->Refresh(false);
+        }
+        if (plot_.rfCenterHz != waterfallCenterHz() || receiverCoverage() != waterfallBand_ ||
+            viewedVfoOffset_ != followedVfoOffset()) {
             const auto size = chart_->GetClientSize();
             updateView(size.x, size.y);
             if (visible(scope_)) scopeChart_->Refresh(false);
@@ -1995,17 +2140,22 @@ private:
     bool shownRunning_ = false;
     wxFrame *scope_ = nullptr, *calls_ = nullptr;
     wxListCtrl* callsList_ = nullptr;
-    std::pair<std::int64_t, int> callsRfMapping_{0, 1};
+    std::vector<CallsignPresence> callsPresence_;
+    std::map<std::uint64_t, std::map<std::string, std::uint64_t>> callsSeen_;
+    std::uint64_t nextCallId_ = 0, callsGeneration_ = 0;
     wxButton* callsQsyButton_ = nullptr;
     wxPanel* transcriptPane_ = nullptr;
     wxPanel* bandmapHeading_ = nullptr;
     wxStaticText* waterfallHeading_ = nullptr;
-    wxStaticText* transcriptHeading_ = nullptr;
+    wxStaticText* transcriptDetails_ = nullptr;
     wxButton* pinButton_ = nullptr;
+    wxToggleButton* followVfoButton_ = nullptr;
+    bool followVfo_ = false;
     wxButton* transcriptQsyButton_ = nullptr;
     wxTextCtrl* transcriptText_ = nullptr;
     bool showBandmap_ = true, onTop_ = false, blind_ = false, viewInitialized_ = false, transcriptLive_ = false;
     BandmapLayout plot_;
+    std::optional<int> viewedVfoOffset_;
     ReceiverBand waterfallBand_ = receiverBand(ReceiverMode::Audio);
     int bandmapMinWidth_ = 155;
     BandmapLabelMode labelMode_ = BandmapLabelMode::VerifiedCalls;

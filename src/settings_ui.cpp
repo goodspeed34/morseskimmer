@@ -129,7 +129,8 @@ const std::map<wxString, wxString>& tooltips() {
         {"Telnet port", "Choose the TCP port used by the Telnet cluster."},
         {"Require a password", "Require Telnet clients to enter the password below when they connect."},
         {"Password", "Set the password required for Telnet connections."},
-        {"Send only CQ spots", "Send only decoded spots marked as CQ calls to connected Telnet clients."},
+        {"Send only CQ spots", "Send only decoded spots marked as CQ calls."},
+        {"Send spots directly over TCI", "Show decoded CW callsigns on the radio's panorama using the active TCI AF or I/Q connection."},
         {"Enable SKIMMER commands", "Allow authorized Telnet clients to control the receiver."},
         {"Restrict commands to one callsign", "Accept SKIMMER commands only from the callsign entered below."},
         {"Authorized callsign", "Enter the only callsign allowed to send SKIMMER commands."},
@@ -295,6 +296,7 @@ AppSettings readAppSettings(const wxConfigBase& c) {
     n.requirePassword = c.ReadBool("/Network/RequirePassword", false);
     n.password = string("/Network/Password", "");
     n.cqOnly = c.ReadBool("/Network/CQOnly", false);
+    n.tciSpots = c.ReadBool("/Network/TCISpots", false);
     n.commands = c.ReadBool("/Network/Commands", false);
     n.restrictUser = c.ReadBool("/Network/RestrictUser", false);
     n.commandUser = string("/Network/CommandUser", "");
@@ -305,6 +307,7 @@ AppSettings readAppSettings(const wxConfigBase& c) {
     s.calls.level = static_cast<ValidationLevel>(integer("/Calls/Validation", 1, 0, 3));
     s.calls.masterFile = c.Read("/Calls/MasterFile", "").ToStdWstring();
     s.calls.loggerColors = c.ReadBool("/Calls/LoggerColors", false);
+    s.calls.holdSeconds = integer("/Calls/HoldSeconds", s.calls.holdSeconds, 1, maxCallsignHoldSeconds);
     s.misc.region = integer("/Misc/Region", 1, 1, 3);
     s.misc.maxDecoders = integer("/Misc/MaxDecoders", s.misc.maxDecoders, 1, 128);
     s.misc.adaptive = c.ReadBool("/Misc/Adaptive", true);
@@ -356,6 +359,7 @@ void writeAppSettings(wxConfigBase& c, const AppSettings& s) {
     c.Write("/Network/RequirePassword", n.requirePassword);
     string("/Network/Password", n.password);
     c.Write("/Network/CQOnly", n.cqOnly);
+    c.Write("/Network/TCISpots", n.tciSpots);
     c.Write("/Network/Commands", n.commands);
     c.Write("/Network/RestrictUser", n.restrictUser);
     string("/Network/CommandUser", n.commandUser);
@@ -366,6 +370,7 @@ void writeAppSettings(wxConfigBase& c, const AppSettings& s) {
     c.Write("/Calls/Validation", static_cast<long>(s.calls.level));
     c.Write("/Calls/MasterFile", wxString(s.calls.masterFile));
     c.Write("/Calls/LoggerColors", s.calls.loggerColors);
+    c.Write("/Calls/HoldSeconds", static_cast<long>(s.calls.holdSeconds));
     c.Write("/Misc/Region", static_cast<long>(s.misc.region));
     c.Write("/Misc/MaxDecoders", static_cast<long>(s.misc.maxDecoders));
     c.Write("/Misc/Adaptive", s.misc.adaptive);
@@ -680,10 +685,12 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
     auto* telnetPort = net.number("Telnet port", n.port, 1, 65535);
     auto* requirePassword = net.check("Require a password", n.requirePassword);
     auto* password = net.text("Password", wxString::FromUTF8(n.password), 128, wxTE_PASSWORD);
-    auto* cqOnly = net.check("Send only CQ spots", n.cqOnly);
     auto* commands = net.check("Enable SKIMMER commands", n.commands);
     auto* restrictUser = net.check("Restrict commands to one callsign", n.restrictUser);
     auto* commandUser = net.text("Authorized callsign", wxString::FromUTF8(n.commandUser), 19);
+    net.section("Spot output");
+    auto* tciSpots = net.check("Send spots directly over TCI", n.tciSpots);
+    auto* cqOnly = net.check("Send only CQ spots", n.cqOnly);
     net.section("UDP spectrum");
     auto* spectrum = net.check("Send spectrum data to N1MM Logger+", n.spectrum);
     auto* sourceName = net.text("Source name", wxString::FromUTF8(n.spectrumName), 64);
@@ -695,7 +702,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
         telnetPort->Enable(enabled);
         requirePassword->Enable(enabled);
         password->Enable(enabled && requirePassword->GetValue());
-        cqOnly->Enable(enabled);
+        cqOnly->Enable(enabled || tciSpots->GetValue());
         commands->Enable(enabled);
         restrictUser->Enable(enabled && commands->GetValue());
         commandUser->Enable(enabled && commands->GetValue() && restrictUser->GetValue());
@@ -703,7 +710,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
         destination->Enable(spectrum->GetValue());
         udpPort->Enable(spectrum->GetValue());
     };
-    for (auto* check : {telnet, requirePassword, commands, restrictUser, spectrum})
+    for (auto* check : {telnet, requirePassword, commands, restrictUser, spectrum, tciSpots})
         check->Bind(wxEVT_CHECKBOX, [&](wxCommandEvent&) { enableNetwork(); });
     enableNetwork();
 
@@ -768,6 +775,9 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
     calls.section("Callsign colors");
     auto* colors = calls.choice("Color by", {"Validation confidence", "Logger status"}, s.calls.loggerColors ? 1 : 0);
     calls.hint("Both callsign files are used for validation. Logger colors come from authorized SKIMMER/STATUS commands.");
+    calls.section("Callsigns window");
+    auto* hold = calls.number("Keep callsigns for (seconds)", s.calls.holdSeconds, 1, maxCallsignHoldSeconds);
+    hold->SetToolTip(_("Keep a callsign in the window for this long after it was last decoded."));
 
     body->Add(dialog.CreateSeparatedButtonSizer(wxOK | wxCANCEL), 0, wxALL | wxEXPAND, dialog.FromDIP(10));
     if (auto* button = dialog.FindWindow(wxID_OK)) button->SetToolTip(_("Save these settings and apply them."));
@@ -846,9 +856,9 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
                             utf8(address->GetValue().Trim().Trim(false)), utf8(password->GetValue()),
                             normalizeCall(utf8(commandUser->GetValue())), spectrum->GetValue(),
                             utf8(sourceName->GetValue().Trim().Trim(false)),
-                            utf8(destination->GetValue().Trim().Trim(false)), udpPort->GetValue()};
+                            utf8(destination->GetValue().Trim().Trim(false)), udpPort->GetValue(), tciSpots->GetValue()};
             next.calls = {static_cast<ValidationLevel>(validation->GetSelection()),
-                          database->GetPath().ToStdWstring(), colors->GetSelection() == 1};
+                          database->GetPath().ToStdWstring(), colors->GetSelection() == 1, hold->GetValue()};
             apply(std::move(next));
             return;
         } catch (const std::exception& e) {

@@ -361,8 +361,43 @@ msgstr "激活某一行以选择该信号并打开其解码文本。"
 msgid "Band Scope shows the receiver spectrum; the marker identifies the selected signal."
 msgstr "波段示波器显示接收机频谱，标记指示当前选中的信号。"
 
-msgid "Activate a row to select the signal and show its live transcript."
-msgstr "激活某一行以选择该信号并显示其实时解码文本。"
+msgid "Activate a row to open its transcript while the signal is still being decoded."
+msgstr "当信号仍在解码时，激活该行可打开其实时解码文本。"
+
+msgid "Callsigns window"
+msgstr "呼号窗口"
+
+msgid "Transcript"
+msgstr "解码文本"
+
+msgid "Follow VFO"
+msgstr "跟随 VFO"
+
+msgid "Follow the radio's VFO frequency in the transcript as you tune."
+msgstr "调谐时，让解码文本跟随电台的 VFO 频率。"
+
+msgid "Waiting for VFO"
+msgstr "正在等待 VFO 频率"
+
+msgid "Waiting for RF reference"
+msgstr "正在等待射频参考频率"
+
+msgid "No signal selected"
+msgstr "尚未选择信号"
+
+#, c-format
+msgid "%d WPM"
+msgstr "%d 字/分"
+
+#, c-format
+msgid "Frequency: %s  |  Speed: %s  |  Status: %s"
+msgstr "频率：%s  |  速度：%s  |  状态：%s"
+
+msgid "Keep callsigns for (seconds)"
+msgstr "呼号保留时间（秒）"
+
+msgid "Keep a callsign in the window for this long after it was last decoded."
+msgstr "从最后一次解码该呼号起，在窗口中保留此时长。"
 
 msgid "Frequency (Hz)"
 msgstr "频率 (Hz)"
@@ -733,6 +768,15 @@ msgstr "密码"
 msgid "Send only CQ spots"
 msgstr "仅发送 CQ 信息"
 
+msgid "Spot output"
+msgstr "报点输出"
+
+msgid "Send spots directly over TCI"
+msgstr "通过 TCI 直接发送报点"
+
+msgid "Show decoded CW callsigns on the radio's panorama using the active TCI AF or I/Q connection."
+msgstr "通过当前的 TCI AF 或 I/Q 连接，在电台的全景频谱上显示解码出的 CW 呼号。"
+
 msgid "Enable SKIMMER commands"
 msgstr "启用 SKIMMER 命令"
 
@@ -941,8 +985,8 @@ msgstr "要求 Telnet 客户端连接时输入下方的密码。"
 msgid "Set the password required for Telnet connections."
 msgstr "设置 Telnet 连接所需的密码。"
 
-msgid "Send only decoded spots marked as CQ calls to connected Telnet clients."
-msgstr "仅向已连接的 Telnet 客户端发送标记为 CQ 呼叫的已解码信息。"
+msgid "Send only decoded spots marked as CQ calls."
+msgstr "仅发送标记为 CQ 呼叫的解码报点。"
 
 msgid "Allow authorized Telnet clients to control the receiver."
 msgstr "允许已授权的 Telnet 客户端控制接收机。"

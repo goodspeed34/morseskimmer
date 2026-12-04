@@ -145,6 +145,12 @@ std::string radioKHz(std::int64_t hz) {
     return label;
 }
 
+int frequencyTick(int minimum) {
+    int decade = 1;
+    while (decade * 5 < minimum) decade *= 10;
+    return minimum <= decade ? decade : minimum <= 2 * decade ? 2 * decade : 5 * decade;
+}
+
 std::string decodedUtf8(std::wstring_view value) {
     std::string result;
     result.reserve(value.size());
@@ -228,6 +234,12 @@ int FrequencyView::yAt(int hz) const {
 
 int FrequencyView::hzAt(int y) const {
     return bottomHz + (bottom - 1 - y) * hzPerPixel;
+}
+
+void FrequencyView::fitToBand(ReceiverBand band, std::optional<int> center) {
+    const int span = std::max(0, bottom - top - 1) * hzPerPixel;
+    if (center) bottomHz = *center - span / 2;
+    bottomHz = std::clamp(bottomHz, band.low, std::max(band.low, band.high - span));
 }
 
 std::wstring_view bandmapCaption(const Channel& channel, BandmapLabelMode mode) {
@@ -341,11 +353,7 @@ void SignalDisplay::paintOverlay(cairo_t* cr, BandmapLayout layout, ReceiverBand
     selectWaterfallFont(cr);
     cairo_set_font_size(cr, 11);
     cairo_set_line_width(cr, 1);
-    const int minimumTick = view.hzPerPixel * 40;
-    int decade = 1;
-    while (decade * 5 < minimumTick) decade *= 10;
-    const int majorTick = minimumTick <= decade ? decade :
-                          minimumTick <= 2 * decade ? 2 * decade : 5 * decade;
+    const int majorTick = frequencyTick(view.hzPerPixel * 40);
     const int minorTick = majorTick / 5;
     const auto low = layout.rfCenterHz + std::max(band.low, view.hzAt(view.bottom - 1));
     const auto high = layout.rfCenterHz + std::min(band.high, view.hzAt(view.top));
@@ -455,12 +463,16 @@ void SignalDisplay::paintOverlay(cairo_t* cr, BandmapLayout layout, ReceiverBand
 }
 
 void paintBandScope(cairo_t* cr, int width, int height, ReceiverBand band,
-                    const Receiver::Spectrum& spectrum, std::optional<int> selected, bool live, CanvasColors colors) {
+                    const Receiver::Spectrum& spectrum, std::optional<int> selected, bool live, CanvasColors colors,
+                    std::optional<ReceiverBand> viewport) {
     if (width < 45 || height < 40) return;
     constexpr int left = 14, top = 8;
     const int right = width - 24, bottom = height - 24;
-    const auto xAt = [&](int hz) {
-        return left + static_cast<double>(hz - band.low) * (right - left) / (band.high - band.low);
+    const int low = viewport ? std::max(band.low, viewport->low) : band.low;
+    const int high = viewport ? std::min(band.high, viewport->high) : band.high;
+    if (high <= low) return;
+    const auto xAt = [&](double hz) {
+        return left + (hz - low) * (right - left) / (high - low);
     };
     cairo_set_font_size(cr, 11);
     cairo_set_line_width(cr, 1);
@@ -471,7 +483,10 @@ void paintBandScope(cairo_t* cr, int width, int height, ReceiverBand band,
         cairo_line_to(cr, right, y);
     }
     cairo_stroke(cr);
-    for (int hz = band.low < 0 ? band.low - band.low % band.tick : band.tick; hz <= band.high; hz += band.tick) {
+    const int tick = viewport ? frequencyTick((high - low) / std::max(1, (right - left) / 80)) : band.tick;
+    const int firstTick = viewport ? low + (tick - low % tick) % tick
+                                   : band.low < 0 ? band.low - band.low % tick : tick;
+    for (int hz = firstTick; hz <= high; hz += tick) {
         const auto x = xAt(hz);
         color(cr, colors.foreground, 0.25);
         cairo_move_to(cr, x + .5, top);
@@ -485,15 +500,23 @@ void paintBandScope(cairo_t* cr, int width, int height, ReceiverBand band,
              bottom + 16, label, colors.foreground);
     }
     if (!live) return;
+    cairo_save(cr);
+    cairo_rectangle(cr, left, top, right - left, bottom - top + 1);
+    cairo_clip(cr);
     color(cr, colors.foreground);
-    for (std::size_t i = 0; i < spectrum.size(); ++i) {
-        const double x = left + static_cast<double>(i) * (right - left) / (spectrum.size() - 1);
+    const double hzPerBin = static_cast<double>(band.high - band.low) / (spectrum.size() - 1);
+    const auto firstBin = static_cast<std::size_t>(std::floor((low - band.low) / hzPerBin));
+    const auto lastBin = std::min(spectrum.size() - 1,
+                                 static_cast<std::size_t>(std::ceil((high - band.low) / hzPerBin)));
+    for (auto i = firstBin; i <= lastBin; ++i) {
+        const double x = xAt(band.low + i * hzPerBin);
         const double y = bottom - spectrum[i] * (bottom - top);
-        if (i == 0) cairo_move_to(cr, x, y);
+        if (i == firstBin) cairo_move_to(cr, x, y);
         else cairo_line_to(cr, x, y);
     }
     cairo_stroke(cr);
-    if (selected && *selected >= band.low && *selected <= band.high) {
+    cairo_restore(cr);
+    if (selected && *selected >= low && *selected <= high) {
         color(cr, readableAccent(colors.highlight, colors, 3));
         const auto x = xAt(*selected);
         cairo_move_to(cr, x + .5, top);

@@ -148,8 +148,16 @@ To follow a frequency through a CW exchange, open a signal transcript and click
 The transcript stays open during quiet gaps and can follow an unambiguous
 reply within 50 Hz of the pin. Click **Unpin frequency** to stop following
 while keeping the collected text visible.
+Click **Follow VFO** to move the transcript to the radio's dial frequency as
+you tune. In both TCI modes it follows VFO A, including I/Q tuning with a
+fixed DDS center. With other receiver modes it uses the configured CAT
+backend. Moving the VFO starts the transcript at the new frequency and
+centers the waterfall and Band Scope on it within the receiver's coverage.
 With radio control available, click **QSY** in the transcript header or select
 a row in **Callsigns** and click **QSY** to tune to that frequency.
+The Callsigns window keeps each callsign at its last heard frequency for
+60 seconds after its most recent decode. Set **Keep callsigns for (seconds)**
+on the **Calls** tab to change the timeout.
 
 See the [CW Skimmer comparison](AUDIT.md) for the supported workflows and
 remaining compatibility gaps.
@@ -190,6 +198,11 @@ their corresponding XDG files are missing.
 | **Network** | Enable the Telnet cluster on port 7300 by default. Configure the listen address, password, CQ-only filtering, and permission to use SKIMMER commands. The default listen address is `127.0.0.1`. Spectrum output sends [N1MM Logger+ XML](https://n1mmwp.hamdocs.com/appendices/external-udp-broadcasts/?hilite=radioinfo) to the configured IPv4 destination and port, defaulting to `127.0.0.1:13064`. Both services are initially disabled. |
 | **Calls** | Set Minimal, Normal, Aggressive, or Paranoid validation. Minimal uses one clear copy, Normal uses a database match or two clear copies, Aggressive uses a database match or three clear copies, and Paranoid requires a match and two clear copies. Update the separate Super Check Partial list using the Update button. You can also supply a custom `.dta`, `.scp`, or plain-text callsign list. An empty custom path looks for `Master.dta` in the data folder. Choose colors from validation confidence or logger status. |
 | **Misc** | Choose a fixed or CPU-based decoder budget with a configurable cap, select an IARU regional CW plan, and optionally restrict decoding to the marked segments. On Windows, the animation setting applies to Morse Skimmer windows. |
+
+In TCI AF or I/Q mode, enable **Send spots directly over TCI** under **Network**
+to show validated CW callsigns on the ExpertSDR panorama using the active TCI
+connection. Direct spotting works with the Telnet server disabled and honors
+**Send only CQ spots**.
 
 The local feed uses [Telnet](https://www.rfc-editor.org/rfc/rfc854.html)
 and the [CW Skimmer DX cluster format](https://www.dxatlas.com/cwskimmer/Files/CwSkimmer.pdf#page=73).

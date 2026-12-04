@@ -30,11 +30,13 @@ void decodeChannelText(Channel& channel, const morsedec_character* characters, s
             }
             const auto old = std::find_if(calls.begin(), calls.end(),
                                           [&](const DecodedCall& call) { return call.word == word; });
-            if (old == calls.end()) calls.push_back({word, static_cast<int>(clear), clear && cq, clear && de});
+            if (old == calls.end())
+                calls.push_back({word, static_cast<int>(clear), clear && cq, clear && de, clear ? character.ordinal : 0});
             else {
                 old->clearCopies += clear;
                 old->cq |= clear && cq;
                 old->de |= clear && de;
+                if (clear) old->lastClearOrdinal = character.ordinal;
                 std::rotate(old, old + 1, calls.end());
             }
         } else if (clear && complete) {

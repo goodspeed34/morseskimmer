@@ -33,6 +33,7 @@ public:
     const std::string& modulation() const;
     std::uint64_t tuningRevision() const;
     void requestFrequency(std::int64_t hz);
+    void sendSpot(const std::string& call, std::int64_t hz, int snr, int wpm, bool cq, bool de);
 
 private:
     class Session;

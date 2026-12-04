@@ -55,6 +55,40 @@ void verifyCanvasColors(const SignalDisplay& display, ReceiverBand band, Bandmap
     }
 }
 
+void verifyFollowedSpectrum() {
+    const auto band = receiverBand(ReceiverMode::TciIq, 250000);
+    FrequencyView view{0, 201, 0, 10};
+    view.fitToBand(band, -75000);
+    check(view.yAt(-75000) == 100 && view.bottomHz == -76000,
+          "An in-band VFO should center the waterfall at the configured scale.");
+    view.fitToBand(band, 24000);
+    check(view.yAt(24000) == 100 && view.bottomHz == 23000,
+          "Moving the VFO should move the visible span.");
+    view.fitToBand(band, band.high - 100);
+    check(view.hzAt(view.top) == band.high && view.bottomHz == band.high - 2000,
+          "Following the VFO should stop at the edge of the capture band.");
+
+    const ReceiverBand coverage{-10000, 10000, 2000};
+    const ReceiverBand firstView{-6000, -2000, 1000}, secondView{2000, 6000, 1000};
+    Receiver::Spectrum spectrum{};
+    for (std::size_t i = 0; i < spectrum.size(); ++i) {
+        const double hz = coverage.low + (coverage.high - coverage.low) * static_cast<double>(i) /
+                                        (spectrum.size() - 1);
+        spectrum[i] = hz < 0 ? 0.75f : 0.25f;
+    }
+    Canvas lower, upper;
+    cairo_set_antialias(lower.painter.get(), CAIRO_ANTIALIAS_NONE);
+    cairo_set_antialias(upper.painter.get(), CAIRO_ANTIALIAS_NONE);
+    paintBandScope(lower.painter.get(), width, height, coverage, spectrum, std::nullopt, true, {}, firstView);
+    paintBandScope(upper.painter.get(), width, height, coverage, spectrum, std::nullopt, true, {}, secondView);
+    const int traceY = height - 24 - (height - 24 - 8) * 3 / 4;
+    const auto foreground = CanvasColors{}.foreground;
+    const auto hasHighTrace = [&](const Canvas& canvas) {
+        return canvas.pixel(30, traceY) == foreground || canvas.pixel(30, traceY - 1) == foreground;
+    };
+    check(hasHighTrace(lower) && !hasHighTrace(upper), "Band Scope did not select the bins in the followed span.");
+}
+
 void verifyScrollIndicator(const SignalDisplay& display, BandmapLayout layout) {
     layout.left = 10;
     const auto band = receiverBand(ReceiverMode::SdrIq, 250000);
@@ -100,8 +134,10 @@ void verifyLabels() {
     append("W1AW", MORSEDEC_WORD_CALLSIGN);
     append("K1ABC", MORSEDEC_WORD_CALLSIGN);
     append("N0ABC", MORSEDEC_WORD_CALLSIGN);
+    const auto n0abcLastClear = characters.back().ordinal;
     append("N0ABC", MORSEDEC_WORD_CALLSIGN, true);
     append("W1AW", MORSEDEC_WORD_CALLSIGN);
+    const auto w1awLastClear = characters.back().ordinal;
     append("VE3XYZ", MORSEDEC_WORD_CALLSIGN);
     append("K3ABC", MORSEDEC_WORD_PROVISIONAL);
     append("5NN", MORSEDEC_WORD_REPORT);
@@ -114,6 +150,12 @@ void verifyLabels() {
     const std::vector<CallsignSpan> spans{{6, 4}, {11, 5}, {17, 5}, {23, 5}, {29, 4}, {34, 6}};
     check(channel.callsignSpans == spans, "Callsign spans did not match the classified occurrences.");
     check(channel.report, "The 5NN report was not recognized.");
+    for (const auto& call : channel.decodedCalls) {
+        if (call.word == L"N0ABC")
+            check(call.lastClearOrdinal == n0abcLastClear, "A weak repeat advanced the last clear decode.");
+        if (call.word == L"W1AW")
+            check(call.lastClearOrdinal == w1awLastClear, "A clear repeat did not advance the last clear decode.");
+    }
     characters.clear();
     append("DE", MORSEDEC_WORD_DICTIONARY);
     append("K1ABC", MORSEDEC_WORD_CALLSIGN);
@@ -249,6 +291,7 @@ void verify() {
     verifyScrollingCaption(display, band, compact, true);
     verifyCaptionFont(display, band, compact);
     verifyCanvasColors(display, band, compact);
+    verifyFollowedSpectrum();
     verifyScrollIndicator(display, compact);
     verifyCallsignHighlight(display, band, narrowLabels);
     verifyNearbySignals(display, band, compact);

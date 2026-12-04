@@ -68,6 +68,7 @@ struct DecodedCall {
     int clearCopies;
     bool cq;
     bool de = false;
+    std::uint64_t lastClearOrdinal = 0;
 };
 
 struct CallsignSpan {

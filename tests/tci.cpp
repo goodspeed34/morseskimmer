@@ -37,7 +37,7 @@ public:
 
     void serveOne() {
         io.restart();
-        stopped = mono = formatSet = false;
+        stopped = mono = formatSet = gotSpot = false;
         rate = 0;
         phase = 0;
         socket = std::make_unique<ws::stream<tcp::socket>>(listener.accept());
@@ -46,7 +46,10 @@ public:
         read();
         io.run();
         socket.reset();
-        if (scripted) require(stopped, "Client did not send the selected stream stop command.");
+        if (scripted) {
+            require(stopped, "Client did not send the selected stream stop command.");
+            require(gotSpot, "Client did not send a spot over TCI.");
+        }
     }
 
 private:
@@ -84,6 +87,12 @@ private:
                 }
             } else {
                 send("VFO:" + args + "," + std::to_string(dial) + ";");
+            }
+        } else if (name == "SPOT") {
+            if (scripted) {
+                require(!gotSpot && args == "W1AW/4,CW,14030123,4294951271,18 dB 24 WPM CQ",
+                        "TCI spot had incorrect fields, invalid data, or was repeated.");
+                gotSpot = true;
             }
         } else if (name == "DDS") {
             send("DDS:" + args + "," + std::to_string(initialDds) + ";");
@@ -181,7 +190,7 @@ private:
     beast::flat_buffer incoming;
     int rate = 0, receiver = 0, dial = initialDial;
     double phase = 0;
-    bool iq = false, mono = false, formatSet = false, stopped = false;
+    bool iq = false, mono = false, formatSet = false, stopped = false, gotSpot = false;
 };
 
 template <typename Poll>
@@ -254,6 +263,9 @@ void testCapture(bool iq) {
     receiver->unpinDecoder();
 
     auto* tci = receiver->tci();
+    tci->sendSpot("W1AW/4", 0, 18, 24, true, false);
+    tci->sendSpot("W1AW;READY", 14030123, 18, 24, true, false);
+    tci->sendSpot("W1AW/4", 14030123, 18, 24, true, false);
     if (iq) {
         const auto revision = tci->tuningRevision();
         tci->requestFrequency(inBandDial);

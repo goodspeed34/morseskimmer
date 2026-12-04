@@ -121,6 +121,11 @@ public:
         if (!writing) writeNext();
     }
 
+    void queueSpot(std::string text) {
+        // Leave room for receiver commands even if a burst of decodes arrives together.
+        if (!closing && failure.empty() && writes.size() < 24) send(std::move(text));
+    }
+
     std::deque<std::int16_t> samples;
     std::int64_t dds = 0, dial = 0;
     std::string modulation;
@@ -323,4 +328,14 @@ void TciCapture::requestFrequency(std::int64_t hz) {
     auto command = "VFO:" + session_->vfo;
     if (hz) command += "," + std::to_string(hz);
     session_->send(command + ";");
+}
+
+void TciCapture::sendSpot(const std::string& call, std::int64_t hz, int snr, int wpm, bool cq, bool de) {
+    if (!ready() || hz <= 0 || hz > maxFrequency || call.empty() || call.size() > 19 ||
+        call.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/") != std::string::npos) return;
+    constexpr std::uint32_t color = 0xffffc167;
+    const auto comment = std::to_string(snr) + " dB " + std::to_string(wpm) + " WPM" +
+                         (cq ? " CQ" : de ? " DE" : "");
+    session_->queueSpot("SPOT:" + call + ",CW," + std::to_string(hz) + "," +
+                        std::to_string(color) + "," + comment + ";");
 }
