@@ -10,6 +10,7 @@
 #include "wx_canvas_colors.h"
 
 #include <wx/wx.h>
+#include <wx/accel.h>
 #include <wx/dcbuffer.h>
 #include <wx/fileconf.h>
 #include <wx/filename.h>
@@ -182,7 +183,7 @@ void importLegacyFile(const wxString& source, const wxString& destination) {
 
 enum Action {
     Capture = wxID_HIGHEST + 1, Scope, Calls, Blind, Waterfall, Setup, ReadDial, Tune,
-    Clear, Collapse, Bandmap, Spectrogram, TranscriptView, ToggleToolbar, AlwaysOnTop,
+    Clear, Collapse, Bandmap, Spectrogram, TranscriptView, ToggleToolbar, ToggleMenuBar, AlwaysOnTop,
     DataFolder, EmailAuthor, Website, SourceCode, Licenses,
     FilterLabels, LabelMenu, DeleteLabels, VerifiedLabels, AllLabels, RawLabels, Show599,
     LanguageSystem, LanguageEnglish, LanguageChinese
@@ -645,6 +646,9 @@ private:
         view->AppendCheckItem(Spectrogram, _("S&pectrogram"), _("Show or hide the spectrogram."));
         view->AppendCheckItem(TranscriptView, _("&Transcript"), _("Show or hide the transcript pane."));
         view->AppendCheckItem(ToggleToolbar, _("Too&lbar"), _("Show or hide the main toolbar."));
+#ifndef __WXOSX__
+        view->AppendCheckItem(ToggleMenuBar, _("&Menu Bar"), _("Show or hide the main menu bar."));
+#endif
         view->AppendCheckItem(Scope, _("Band &Scope\tF3"), _("Show or hide the separate band scope window."));
         view->AppendCheckItem(Calls, _("&Callsigns\tF4"), _("Show or hide the decoded callsign list."));
         view->AppendSeparator();
@@ -673,6 +677,40 @@ private:
         bar->Append(help, _("&Help"));
         SetMenuBar(bar);
         Bind(wxEVT_MENU, [this](wxCommandEvent& e) { perform(e.GetId()); });
+        Bind(wxEVT_CHAR_HOOK, [this](wxKeyEvent& event) {
+            const auto key = event.GetKeyCode();
+            if (hiddenMenuBar_ && !event.ControlDown() && !event.ShiftDown() && !event.MetaDown() &&
+                (key == WXK_ALT || (key == WXK_F10 && !event.AltDown()))) {
+                SetMenuBar(hiddenMenuBar_.release());
+                SetAcceleratorTable(wxNullAcceleratorTable);
+                SendSizeEvent();
+                status();
+            }
+            event.Skip();
+        });
+    }
+
+    void hideMenuBar() {
+        auto* bar = GetMenuBar();
+        if (!bar) return;
+        wxMessageDialog confirm(this, _("After hiding the menu bar, press Alt or F10 in the main window to show it again."),
+                                _("Hide Menu Bar"), wxYES_NO | wxNO_DEFAULT | messageIcon(wxICON_WARNING));
+        confirm.SetYesNoLabels(_("Hide Menu Bar"), _("Keep Menu Bar"));
+        if (confirm.ShowModal() != wxID_YES) return;
+
+        std::vector<wxAcceleratorEntry> shortcuts;
+        for (const int id : {Capture, Scope, Calls, Tune, Collapse}) {
+            const std::unique_ptr<wxAcceleratorEntry> shortcut(bar->FindItem(id)->GetAccel());
+            if (shortcut) {
+                shortcut->Set(shortcut->GetFlags(), shortcut->GetKeyCode(), id);
+                shortcuts.push_back(*shortcut);
+            }
+        }
+        SetMenuBar(nullptr);
+        hiddenMenuBar_.reset(bar);
+        if (!shortcuts.empty())
+            SetAcceleratorTable(wxAcceleratorTable(static_cast<int>(shortcuts.size()), shortcuts.data()));
+        SendSizeEvent();
     }
 
     void loadSettings() {
@@ -816,16 +854,19 @@ private:
         else if (tciMode) radio = settings_.mode == ReceiverMode::TciAf ? _("TCI AF") : _("TCI IQ");
         SetStatusText(!tciSpotError_.empty() ? tciSpotError_ : (message_.empty() ? radio : message_), 2);
         SetStatusText(network_.listening() ? wxString::Format(_("Telnet users %zu"), network_.users()) : "", 3);
-        for (const auto& item : {std::pair{Capture, capturing()}, std::pair{Scope, visible(scope_)},
-                                 std::pair{Calls, visible(calls_)}, std::pair{Blind, blind_},
-                                 std::pair{Bandmap, showBandmap_}, std::pair{Spectrogram, showSpectrogram_},
-                                 std::pair{TranscriptView, showTranscript_}, std::pair{ToggleToolbar, toolbar_->IsShown()},
-                                 std::pair{AlwaysOnTop, onTop_}})
-            GetMenuBar()->Check(item.first, item.second);
-        GetMenuBar()->Enable(TranscriptView, showBandmap_ || showSpectrogram_);
-        GetMenuBar()->Check(LanguageSystem, settings_.misc.language == "system");
-        GetMenuBar()->Check(LanguageEnglish, settings_.misc.language == "en");
-        GetMenuBar()->Check(LanguageChinese, settings_.misc.language == "zh_CN");
+        if (auto* bar = GetMenuBar()) {
+            for (const auto& item : {std::pair{Capture, capturing()}, std::pair{Scope, visible(scope_)},
+                                     std::pair{Calls, visible(calls_)}, std::pair{Blind, blind_},
+                                     std::pair{Bandmap, showBandmap_}, std::pair{Spectrogram, showSpectrogram_},
+                                     std::pair{TranscriptView, showTranscript_}, std::pair{ToggleToolbar, toolbar_->IsShown()},
+                                     std::pair{AlwaysOnTop, onTop_}})
+                bar->Check(item.first, item.second);
+            if (auto* item = bar->FindItem(ToggleMenuBar)) item->Check(true);
+            bar->Enable(TranscriptView, showBandmap_ || showSpectrogram_);
+            bar->Check(LanguageSystem, settings_.misc.language == "system");
+            bar->Check(LanguageEnglish, settings_.misc.language == "en");
+            bar->Check(LanguageChinese, settings_.misc.language == "zh_CN");
+        }
         toolbar_->ToggleTool(Capture, capturing());
         toolbar_->ToggleTool(Scope, visible(scope_));
         toolbar_->ToggleTool(Calls, visible(calls_));
@@ -2039,6 +2080,9 @@ private:
                 toolbar_->Show(!toolbar_->IsShown());
                 SendSizeEvent();
                 break;
+            case ToggleMenuBar:
+                hideMenuBar();
+                break;
             case AlwaysOnTop:
                 onTop_ = !onTop_;
                 SetWindowStyleFlag(onTop_ ? GetWindowStyleFlag() | wxSTAY_ON_TOP
@@ -2284,6 +2328,7 @@ private:
     WaterfallCanvas* chart_ = nullptr;
     Chart* scopeChart_ = nullptr;
     wxToolBar* toolbar_ = nullptr;
+    std::unique_ptr<wxMenuBar> hiddenMenuBar_;
     wxButton* dialButton_ = nullptr;
     InputLevelMeter* inputMeter_ = nullptr;
     int inputGainDb_ = 0;

@@ -78,6 +78,21 @@ msgstr "工具栏(&L)"
 msgid "Show or hide the main toolbar."
 msgstr "显示或隐藏主工具栏。"
 
+msgid "&Menu Bar"
+msgstr "菜单栏(&M)"
+
+msgid "Show or hide the main menu bar."
+msgstr "显示或隐藏主菜单栏。"
+
+msgid "After hiding the menu bar, press Alt or F10 in the main window to show it again."
+msgstr "隐藏菜单栏后，请在主窗口中按 Alt 或 F10 重新显示菜单栏。"
+
+msgid "Hide Menu Bar"
+msgstr "隐藏菜单栏"
+
+msgid "Keep Menu Bar"
+msgstr "保留菜单栏"
+
 msgid "Band &Scope\tF3"
 msgstr "波段示波器(&S)\tF3"
 

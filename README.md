@@ -72,6 +72,7 @@ ZIP, and SHA-256 checksum files to `dist/`. It accepts stable versions and
 release candidates such as `0.3.0-rc.1`. Setup installs for the current user
 and adds a Start menu shortcut and an uninstall entry in Windows Settings.
 Select **Create a desktop shortcut** on the final setup page to add one.
+**Run Morse Skimmer** is checked by default on that page.
 Both packages place `MorseSkimmerSdrConsole.dll` and its shared Microsoft
 runtime DLLs beside the statically linked application. SDR Console supplies
 `SDRRepeater.dll` through its own installation. The bridge uses the Windows
