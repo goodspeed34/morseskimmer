@@ -99,6 +99,17 @@ void verifyFollowedSpectrum() {
     check(!bandScopeFrequencyAt(width, height, 13, 40, coverage) &&
           !bandScopeFrequencyAt(width, height, midpoint, height - 23, coverage),
           "Band Scope mapped a click outside the plot to a frequency.");
+    const std::vector<Channel> channels = {
+        {1, -3990, 20, L"", L"", L"", L"", L""},
+        {2, -4000, 20, L"", L"", L"", L"", L""},
+        {3, 4000, 20, L"", L"", L"", L"", L""},
+    };
+    check(bandScopeChannelAt(width, height, midpoint, 40, coverage, channels, firstView) == 2 &&
+          bandScopeChannelAt(width, height, midpoint, 40, coverage, channels, secondView) == 3,
+          "Band Scope did not snap to the nearest visible decoder.");
+    check(!bandScopeChannelAt(width, height, midpoint - 9, 40, coverage, channels, firstView) &&
+          !bandScopeChannelAt(width, height, midpoint, height - 23, coverage, channels, firstView),
+          "Band Scope snapped outside the click tolerance or plot.");
 }
 
 void verifyScrollIndicator(const SignalDisplay& display, BandmapLayout layout) {

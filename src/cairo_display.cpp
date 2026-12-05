@@ -557,6 +557,10 @@ namespace {
 struct ScopePlot {
     int left, top, right, bottom, low, high;
 
+    bool contains(int x, int y) const {
+        return x >= left && x <= right && y >= top && y <= bottom;
+    }
+
     double xAt(double hz) const {
         return left + (hz - low) * (right - left) / (high - low);
     }
@@ -573,10 +577,26 @@ std::optional<ScopePlot> scopePlot(int width, int height, ReceiverBand band, std
 std::optional<int> bandScopeFrequencyAt(int width, int height, int x, int y, ReceiverBand band,
                                        std::optional<ReceiverBand> viewport) {
     const auto plot = scopePlot(width, height, band, viewport);
-    if (!plot || x < plot->left || x > plot->right || y < plot->top || y > plot->bottom) return {};
+    if (!plot || !plot->contains(x, y)) return {};
     const double fraction = static_cast<double>(x - plot->left) / (plot->right - plot->left);
     const int hz = plot->low + static_cast<int>(std::lround(fraction * (plot->high - plot->low)));
     return std::min(hz, band.high - 1);
+}
+
+std::uint64_t bandScopeChannelAt(int width, int height, int x, int y, ReceiverBand band,
+                                 const std::vector<Channel>& channels, std::optional<ReceiverBand> viewport) {
+    const auto plot = scopePlot(width, height, band, viewport);
+    if (!plot || !plot->contains(x, y)) return 0;
+    int distance = 9;
+    std::uint64_t chosen = 0;
+    for (const auto& channel : channels) {
+        if (channel.hz < plot->low || channel.hz > plot->high || channel.hz >= band.high) continue;
+        const auto delta = std::abs(static_cast<int>(std::lround(plot->xAt(channel.hz))) - x);
+        if (delta >= distance) continue;
+        chosen = channel.id;
+        distance = delta;
+    }
+    return chosen;
 }
 
 void paintBandScope(cairo_t* cr, int width, int height, ReceiverBand band,

@@ -129,6 +129,8 @@ private:
 
 std::optional<int> bandScopeFrequencyAt(int width, int height, int x, int y, ReceiverBand band,
                                        std::optional<ReceiverBand> viewport = {});
+std::uint64_t bandScopeChannelAt(int width, int height, int x, int y, ReceiverBand band,
+                                 const std::vector<Channel>& channels, std::optional<ReceiverBand> viewport = {});
 void paintBandScope(cairo_t* cr, int width, int height, ReceiverBand band,
                     const Receiver::Spectrum& spectrum, std::optional<int> selected, bool live, CanvasColors colors,
                     std::optional<ReceiverBand> viewport = {});

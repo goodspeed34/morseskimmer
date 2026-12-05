@@ -1175,7 +1175,7 @@ private:
                                             [y](const auto& row) { return std::abs(row.labelY - y) <= 7; });
             if (label != labels.end()) {
                 const auto id = channels_[label->channelIndex].id;
-                select(!frequencyPin_ && id == liveId() ? 0 : id);
+                selectSnappedChannel(id);
                 return;
             }
         }
@@ -1188,7 +1188,11 @@ private:
             chosen = channel.id;
             distance = delta;
         }
-        if (chosen) select(!frequencyPin_ && chosen == liveId() ? 0 : chosen);
+        selectSnappedChannel(chosen);
+    }
+
+    void selectSnappedChannel(std::uint64_t id) {
+        if (id) select(!frequencyPin_ && id == liveId() ? 0 : id);
     }
 
     std::uint64_t liveId() const {
@@ -1622,12 +1626,19 @@ private:
                                    colors, scopeViewport(band));
                 });
                 scopeChart_->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent& event) {
+                    if (wxWindow::FindFocus() == transcriptText_) scopeChart_->SetFocus();
                     const auto band = receiverCoverage();
                     const auto size = scopeChart_->GetClientSize();
-                    if (const auto hz = bandScopeFrequencyAt(size.x, size.y, event.GetX(), event.GetY(),
-                                                           band, scopeViewport(band))) pinFrequency(*hz);
+                    const auto viewport = scopeViewport(band);
+                    if (event.ShiftDown()) {
+                        if (const auto hz = bandScopeFrequencyAt(size.x, size.y, event.GetX(), event.GetY(),
+                                                                band, viewport)) pinFrequency(*hz);
+                    } else {
+                        selectSnappedChannel(bandScopeChannelAt(size.x, size.y, event.GetX(), event.GetY(),
+                                                                band, channels_, viewport));
+                    }
                 });
-                scopeChart_->SetToolTip(_("Click the spectrum to pin a frequency."));
+                scopeChart_->SetToolTip(_("Click near a signal to open its transcript, or Shift-click to pin a frequency."));
             } else {
                 callsList_ = new wxListCtrl(window, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                                             wxLC_REPORT | wxLC_SINGLE_SEL);
