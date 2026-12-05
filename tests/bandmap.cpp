@@ -409,6 +409,20 @@ void verify() {
     SignalDisplay empty;
     empty.paintOverlay(idle.painter.get(), compact, band, {}, 0, false);
     checkFixedWidth(idle, "The waterfall startup prompt is not monospace.");
+    Canvas shortIdle;
+    auto shortLayout = compact;
+    shortLayout.frequency.top = 20;
+    shortLayout.frequency.bottom = 29;
+    empty.paintOverlay(shortIdle.painter.get(), shortLayout, band, {}, 0, false);
+    int promptPixels = 0;
+    for (int y = 0; y < 50; ++y) {
+        for (int x = shortLayout.left + 12; x < shortLayout.waterfallRight - 12; ++x) {
+            if (!shortIdle.pixel(x, y)) continue;
+            check(y >= 21 && y < 28, "The startup prompt overflowed the short waterfall.");
+            ++promptPixels;
+        }
+    }
+    check(promptPixels > 100, "The startup prompt disappeared in the short waterfall.");
     display.paintOverlay(large.painter.get(), expanded, band, channels, 0, true);
     display.paintOverlay(selected.painter.get(), compact, band, channels, 1, true);
     display.paintOverlay(all.painter.get(), compact, band, channels, 0, true, {BandmapLabelMode::AllCalls});

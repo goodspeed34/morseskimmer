@@ -525,19 +525,27 @@ void SignalDisplay::paintOverlay(cairo_t* cr, BandmapLayout layout, ReceiverBand
         cairo_restore(cr);
     }
     if (width > 0 && !running && !captured_) {
-        const std::string message = "START THE RECEIVER TO VIEW LIVE SIGNALS";
-        constexpr double fontSize = 22;
-        cairo_set_font_size(cr, fontSize);
-        cairo_text_extents_t extents{};
-        cairo_text_extents(cr, message.c_str(), &extents);
-        const double availableWidth = std::max(1, width - 24);
-        if (extents.width > availableWidth) {
-            cairo_set_font_size(cr, fontSize * availableWidth / extents.width);
-            cairo_text_extents(cr, message.c_str(), &extents);
+        cairo_save(cr);
+        cairo_set_font_size(cr, 22);
+        cairo_new_path(cr);
+        cairo_move_to(cr, 0, 0);
+        // Size the prompt using the actual glyph outlines instead of bitmap metrics.
+        cairo_text_path(cr, "START THE RECEIVER TO VIEW LIVE SIGNALS");
+        double left, top, right, bottom;
+        cairo_path_extents(cr, &left, &top, &right, &bottom);
+        const std::unique_ptr<cairo_path_t, decltype(&cairo_path_destroy)> path(cairo_copy_path(cr), cairo_path_destroy);
+        cairo_new_path(cr);
+        if (right > left && bottom > top) {
+            const double scale = std::min({1.0, std::max(1, width - 24) / (right - left),
+                                           std::max(1, view.bottom - view.top - 4) / (bottom - top)});
+            cairo_translate(cr, layout.left + width / 2.0, (view.top + view.bottom) / 2.0);
+            cairo_scale(cr, scale, scale);
+            cairo_translate(cr, -(left + right) / 2, -(top + bottom) / 2);
+            cairo_append_path(cr, path.get());
+            color(cr, 0xaec8d4);
+            cairo_fill(cr);
         }
-        const double x = layout.left + (width - extents.width) / 2 - extents.x_bearing;
-        const double y = (view.top + view.bottom - extents.height) / 2 - extents.y_bearing;
-        text(cr, x, y, message, 0xaec8d4);
+        cairo_restore(cr);
     }
 }
 
