@@ -53,6 +53,16 @@ struct ReceiverBand {
     }
 };
 
+struct WaterfallBins {
+    int first = 0;
+    int count = 0;
+    double hzPerBin = 0;
+};
+
+struct WaterfallRange {
+    double low, high;
+};
+
 constexpr ReceiverBand receiverBand(ReceiverMode mode, int bandwidth = defaultAudioSampleRate) {
     if (isAudioMode(mode)) return {100, 3000, 500};
     const int half = bandwidth / 2;
@@ -139,6 +149,9 @@ public:
     std::vector<Channel> channels() const;
     const Spectrum& spectrum() const { return spectrum_; }
     const std::vector<Spectrum>& spectrumFrames() const { return frames_; }
+    void setWaterfallRange(WaterfallRange range);
+    WaterfallBins waterfallBins() const { return waterfallBins_; }
+    const std::vector<std::uint8_t>& waterfallFrames() const { return waterfallFrames_; }
 
 private:
     static constexpr int defaultFftSize = 4096;
@@ -156,6 +169,9 @@ private:
     int displayHop_ = defaultDisplayHop;
     std::vector<float> fftInput_, fftOutput_, window_;
     Spectrum spectrum_{};
+    std::optional<WaterfallRange> waterfallRange_;
+    WaterfallBins captureBins_, waterfallBins_;
+    std::vector<std::uint8_t> waterfallFrames_;
     InputLevel inputLevel_;
     float inputGain_ = 1.0f;
     std::vector<std::int16_t> sampleBlock_, fftHistory_;
@@ -164,5 +180,6 @@ private:
     bool decoding_ = true;
     void clearSpectrum();
     void configureSpectrum(int sampleRate);
+    void updateWaterfallBins();
     void analyze(const std::int16_t* samples, std::size_t frames, std::size_t channels);
 };

@@ -1014,7 +1014,6 @@ private:
         const auto band = receiverCoverage();
         if (band != waterfallBand_) {
             waterfallBand_ = band;
-            display_.clear();
             viewInitialized_ = false;
         }
         plot_.right = width - 10;
@@ -1060,7 +1059,17 @@ private:
         }
         viewedVfoOffset_ = followedVfoOffset();
         frequency.fitToBand(band, viewedVfoOffset_);
-        chart_->setView(plot_, band);
+        const auto passband = filterBand(settings_, band);
+        if (plot_.waterfallRight > plot_.left && frequency.bottom > frequency.top) {
+            const double halfPixel = frequency.hzPerPixel / 2.0;
+            const WaterfallRange range{std::max<double>(passband.low, frequency.bottomHz - halfPixel),
+                                       std::min<double>(passband.high, frequency.hzAt(frequency.top) + halfPixel)};
+            receiver_.setWaterfallRange(range);
+            display_.setRange(range, plot_.rfCenterHz);
+        } else {
+            receiver_.setWaterfallRange({0, 0});
+        }
+        chart_->setView(plot_, passband);
         if (followVfo_ && visible(scope_)) scopeChart_->Refresh(false);
         if (!heightLimitPending_) {
             heightLimitPending_ = true;
@@ -1071,13 +1080,23 @@ private:
         }
     }
 
+    void syncWaterfallView() {
+        if (plot_.rfCenterHz == waterfallCenterHz() && !(receiverCoverage() != waterfallBand_) &&
+            viewedVfoOffset_ == followedVfoOffset()) return;
+        const auto size = chart_->GetClientSize();
+        updateView(size.x, size.y);
+        if (visible(scope_)) scopeChart_->Refresh(false);
+    }
+
     void updateHeightLimit() {
         if (IsIconized()) return;
         const auto size = GetSize();
         const int chromeHeight = size.y - GetClientSize().y;
         const int minHeight = chromeHeight + chart_->GetContainingSizer()->CalcMin().y;
         int maxHeight = wxDefaultCoord;
-        if (chart_->IsShown()) {
+        const bool bandwidthKnown = settings_.mode != ReceiverMode::SdrConsole ||
+                                    (receiver_.running() && consoleSpectrum_.sampleRate > 0);
+        if (chart_->IsShown() && bandwidthKnown) {
             const int bandwidth = waterfallBand_.high - waterfallBand_.low;
             const int rows = (bandwidth + waterfallHzPerPixel_ - 1) / waterfallHzPerPixel_ + 1;
             const int chartLimit = waterfallTopInset + rows + waterfallBottomInset;
@@ -1705,7 +1724,6 @@ private:
         const bool changed = receiver_.configureDecoder(decoderRange(), decoderLimit(settings_.misc), shift);
         if (rfChanged && !changed) receiver_.reset();
         if (changed || rfChanged) {
-            if (shift) display_.clear();
             updateChannels(receiver_.channels());
             chart_->refreshOverlay();
         }
@@ -2265,7 +2283,6 @@ private:
                     const auto previousOrigin = rfOrigin();
                     consoleSpectrum_ = info;
                     receiver_.updateCaptureSpectrum(info);
-                    display_.clear();
                     applyDecodeRange(previousOrigin);
                     chart_->refreshOverlay();
                     status();
@@ -2281,12 +2298,12 @@ private:
                     const auto previousOrigin = rfOrigin();
                     tciRevision_ = tci->tuningRevision();
                     streamCenterHz_ = tci->centerFrequency();
-                    display_.clear();
                     if (settings_.mode == ReceiverMode::TciIq) {
                         const int rate = tci->sampleRate();
                         receiver_.updateCaptureSpectrum({streamCenterHz_, rate});
                         applyDecodeRange(previousOrigin);
                     } else {
+                        display_.clear();
                         receiver_.reset();
                         applyDecodeRange();
                         updateChannels(receiver_.channels());
@@ -2299,16 +2316,17 @@ private:
                     status();
                 }
             }
+            syncWaterfallView();
             if (receiver_.poll()) {
                 const auto& frames = receiver_.spectrumFrames();
-                for (const auto& frame : frames) display_.append(filteredSpectrum(frame));
+                display_.append(receiver_.waterfallBins(), receiver_.waterfallFrames(), plot_.rfCenterHz);
                 if (now >= nextChannelRead_) {
                     updateChannels(receiver_.channels());
                     nextChannelRead_ = now + std::chrono::milliseconds(75);
                 }
                 if (!frames.empty()) {
                     network_.spectrum(filteredSpectrum(frames.back()), receiverCoverage(), rfOrigin(), rfDirection());
-                    chart_->Refresh(false);
+                    chart_->refreshHistory();
                     if (visible(scope_) && now >= nextScopePaint_) {
                         scopeChart_->Refresh(false);
                         nextScopePaint_ = now + std::chrono::milliseconds(30);
@@ -2370,12 +2388,7 @@ private:
             chart_->refreshOverlay();
             if (visible(scope_)) scopeChart_->Refresh(false);
         }
-        if (plot_.rfCenterHz != waterfallCenterHz() || receiverCoverage() != waterfallBand_ ||
-            viewedVfoOffset_ != followedVfoOffset()) {
-            const auto size = chart_->GetClientSize();
-            updateView(size.x, size.y);
-            if (visible(scope_)) scopeChart_->Refresh(false);
-        }
+        syncWaterfallView();
         inputMeter_->update(receiver_.inputLevel(), receiver_.running());
     }
 

@@ -40,15 +40,16 @@ int powerOfTwo(int value) {
 }
 }
 
-WaterfallCanvas::WaterfallCanvas(wxWindow* parent, const SignalDisplay& display, Overlay overlay)
+WaterfallCanvas::WaterfallCanvas(wxWindow* parent, SignalDisplay& display, Overlay overlay)
     : wxGLCanvas(parent, wxID_ANY, attributes), display_(display), overlay_(std::move(overlay)),
-      context_(std::make_unique<wxGLContext>(this)) {
+      context_(std::make_unique<wxGLContext>(this)), historyTimer_(this) {
     Bind(wxEVT_PAINT, &WaterfallCanvas::paint, this);
+    Bind(wxEVT_TIMER, [this](wxTimerEvent&) { Refresh(false); }, historyTimer_.GetId());
 }
 
-void WaterfallCanvas::setView(BandmapLayout layout, ReceiverBand band) {
+void WaterfallCanvas::setView(BandmapLayout layout, ReceiverBand passband) {
     view_ = layout;
-    band_ = band;
+    passband_ = passband;
     refreshOverlay();
 }
 
@@ -57,15 +58,26 @@ void WaterfallCanvas::refreshOverlay() {
     Refresh(false);
 }
 
-void WaterfallCanvas::uploadHistory() {
+void WaterfallCanvas::refreshHistory() {
+    if (!IsShownOnScreen() || historyTimer_.IsRunning()) return;
+    using namespace std::chrono;
+    constexpr auto paintInterval = milliseconds(33);
+    const auto delay = ceil<milliseconds>(lastPaint_ + paintInterval - steady_clock::now());
+    if (delay <= milliseconds::zero()) Refresh(false);
+    else historyTimer_.StartOnce(static_cast<int>(delay.count()));
+}
+
+void WaterfallCanvas::uploadHistory(int height) {
     constexpr int width = SignalDisplay::columns;
-    constexpr int height = SignalDisplay::rows;
     if (!history_) {
         glGenTextures(1, &history_);
         glBindTexture(GL_TEXTURE_2D, history_);
         initializeTexture();
-        const auto* pixels = display_.pixels();
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    }
+    if (historyHeight_ != height) {
+        glBindTexture(GL_TEXTURE_2D, history_);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, display_.pixels());
+        historyHeight_ = height;
     } else if (uploadedRevision_ != display_.revision()) {
         glBindTexture(GL_TEXTURE_2D, history_);
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, display_.pixels());
@@ -146,6 +158,7 @@ void WaterfallCanvas::uploadOverlay(wxSize size, CanvasColors colors) {
 
 void WaterfallCanvas::paint(wxPaintEvent&) {
     wxPaintDC dc(this);
+    historyTimer_.Stop();
     const auto size = GetClientSize();
     if (size.x <= 0 || size.y <= 0 || !IsShownOnScreen()) return;
     if (!context_->IsOK() || !SetCurrent(*context_)) {
@@ -155,17 +168,15 @@ void WaterfallCanvas::paint(wxPaintEvent&) {
         dc.DrawText("The OpenGL waterfall could not be initialized.", 10, 10);
         return;
     }
-    if (!history_) {
-        int maxSize = 0;
-        glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxSize);
-        if (maxSize < SignalDisplay::columns) {
-            if (!reportedError_) {
-                wxLogWarning("The OpenGL driver cannot provide the texture size needed by the waterfall.");
-                reportedError_ = true;
-            }
-            return;
+    if (!maxTextureSize_) glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTextureSize_);
+    if (maxTextureSize_ < SignalDisplay::columns) {
+        if (!reportedError_) {
+            wxLogWarning("The OpenGL driver cannot provide the texture size needed by the waterfall.");
+            reportedError_ = true;
         }
+        return;
     }
+    lastPaint_ = std::chrono::steady_clock::now();
     const double scale = GetContentScaleFactor();
     const auto physical = [scale](int length) { return static_cast<int>(std::lround(length * scale)); };
     glViewport(0, 0, physical(size.x), physical(size.y));
@@ -179,29 +190,28 @@ void WaterfallCanvas::paint(wxPaintEvent&) {
     const auto bg = colors.background;
     glClearColor(((bg >> 16) & 255) / 255.0f, ((bg >> 8) & 255) / 255.0f, (bg & 255) / 255.0f, 1);
     glClear(GL_COLOR_BUFFER_BIT);
-    uploadHistory();
     uploadOverlay(size, colors);
 
     const auto view = view_.frequency;
     if (view.bottom > view.top && view_.waterfallRight > view_.left) {
-        glColor4ub(waterfallBackground.red, waterfallBackground.green, waterfallBackground.blue,
-                   waterfallBackground.alpha);
-        quad(view_.left, view.top, view_.waterfallRight - view_.left, view.bottom - view.top);
+        const int height = std::min(maxTextureSize_, physical(view.bottom) - physical(view.top));
+        display_.project(view, passband_, height, view_.rfCenterHz);
+        uploadHistory(height);
+        const auto spans = display_.historySpans(view_.left, view_.waterfallRight);
+        if (spans.front().x > view_.left) {
+            glColor4ub(waterfallBackground.red, waterfallBackground.green, waterfallBackground.blue,
+                       waterfallBackground.alpha);
+            quad(view_.left, view.top, spans.front().x - view_.left, view.bottom - view.top);
+        }
         glEnable(GL_TEXTURE_2D);
         glBindTexture(GL_TEXTURE_2D, history_);
         glColor4ub(255, 255, 255, 255);
-        glEnable(GL_SCISSOR_TEST);
-        glScissor(physical(view_.left), physical(size.y) - physical(view.bottom),
-                  physical(view_.waterfallRight) - physical(view_.left), physical(view.bottom) - physical(view.top));
-        const int top = view.yAt(band_.high);
-        const int bandHeight = view.yAt(band_.low) - top + 1;
-        for (const auto span : display_.historySpans(view_.left, view_.waterfallRight)) {
+        for (const auto span : spans) {
             if (!span.count) continue;
-            quad(span.x, top, span.count, bandHeight,
+            quad(span.x, view.top, span.count, view.bottom - view.top,
                  static_cast<double>(span.first) / SignalDisplay::columns,
                  static_cast<double>(span.first + span.count) / SignalDisplay::columns);
         }
-        glDisable(GL_SCISSOR_TEST);
     }
     glEnable(GL_BLEND);
     glEnable(GL_TEXTURE_2D);

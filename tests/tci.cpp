@@ -253,6 +253,14 @@ void testCapture(bool iq) {
         const auto rowHz = (coverage.high - coverage.low) / static_cast<double>(spectrum.size() - 1);
         require(spectrum[peak] > .9f && std::abs(coverage.low + rowHz * peak - tone) < rowHz / 2 + 20,
                 "The spectrum lost the carrier or displayed it at the wrong frequency.");
+        const auto bins = receiver->waterfallBins();
+        const auto& waterfall = receiver->waterfallFrames();
+        require(bins.count > 0 && waterfall.size() == bins.count * receiver->spectrumFrames().size(),
+                "The waterfall did not receive a full FFT for each frame.");
+        const auto start = waterfall.end() - bins.count;
+        const auto waterfallPeak = std::max_element(start, waterfall.end());
+        require(*waterfallPeak > 230 && std::abs((bins.first + (waterfallPeak - start)) * bins.hzPerBin - tone) <=
+                bins.hzPerBin, "The waterfall FFT lost or misplaced the carrier.");
     };
     verifySpectrum(rate, iq ? wideTone : 700);
     const auto generation = receiver->decoderGeneration();
@@ -326,12 +334,17 @@ void testCapture(bool iq) {
         }, "The I/Q rate change was not read.");
         receiver->updateCaptureSpectrum({nextDds, nextRate});
         const auto coverage = receiver->band();
+        receiver->setWaterfallRange({wideTone - 120, wideTone + 120});
         receiver->configureDecoder({{coverage.low, coverage.high}}, decoderCapacity);
         waitFor([&] {
             tci->service();
             return receiver->poll() && !receiver->spectrumFrames().empty();
         }, "No spectrum after the I/Q rate changed.");
         verifySpectrum(nextRate, wideTone);
+        const auto cropped = receiver->waterfallBins();
+        require(cropped.count < 32 && cropped.first * cropped.hzPerBin <= wideTone - 120 &&
+                (cropped.first + cropped.count - 1) * cropped.hzPerBin >= wideTone + 120,
+                "The waterfall did not crop its FFT bins to the visible span.");
         waitFor([&] {
             tci->service();
             receiver->poll();

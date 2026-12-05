@@ -57,6 +57,7 @@ void Receiver::clearSpectrum() {
     inputLevel_ = {};
     historyCount_ = 0;
     frames_.clear();
+    waterfallFrames_.clear();
 }
 
 void Receiver::resetDecoders() {
@@ -146,8 +147,35 @@ void Receiver::configureSpectrum(int sampleRate) {
     fftSize_ = size;
     sampleRate_ = sampleRate;
     displayHop_ = hop;
+    const double hzPerBin = static_cast<double>(sampleRate) / size;
+    if (iq) {
+        captureBins_ = {-size / 2, size, hzPerBin};
+    } else {
+        const auto coverage = band();
+        const int first = static_cast<int>(std::floor(coverage.low / hzPerBin));
+        const int last = static_cast<int>(std::ceil(coverage.high / hzPerBin));
+        captureBins_ = {first, last - first + 1, hzPerBin};
+    }
+    updateWaterfallBins();
     for (int i = 0; i < fftSize_; ++i)
         window_[i] = static_cast<float>(0.5 - 0.5 * std::cos(6.283185307179586 * i / (fftSize_ - 1)));
+}
+
+void Receiver::setWaterfallRange(WaterfallRange range) {
+    waterfallRange_ = range;
+    updateWaterfallBins();
+}
+
+void Receiver::updateWaterfallBins() {
+    waterfallBins_ = captureBins_;
+    if (!waterfallRange_ || !captureBins_.count) return;
+    const auto [low, high] = *waterfallRange_;
+    const int first = std::max(captureBins_.first, static_cast<int>(std::floor(low / captureBins_.hzPerBin)));
+    const int end = std::min(captureBins_.first + captureBins_.count,
+                             static_cast<int>(std::ceil(high / captureBins_.hzPerBin)) + 1);
+    // Keep the neighboring bins needed to interpolate pixels at either edge.
+    waterfallBins_.first = first;
+    waterfallBins_.count = high > low ? std::max(0, end - first) : 0;
 }
 
 void Receiver::updateCaptureSpectrum(CaptureSpectrum info) {
@@ -226,6 +254,7 @@ void Receiver::stop() {
     inputLevel_ = {};
     historyCount_ = 0;
     frames_.clear();
+    waterfallFrames_.clear();
 }
 
 bool Receiver::poll() {
@@ -234,6 +263,7 @@ bool Receiver::poll() {
     const bool iq = !isAudioMode(mode_);
     const std::size_t channels = iq ? 2 : 1;
     frames_.clear();
+    waterfallFrames_.clear();
     long blocks = 32;
     if (input_) {
         const auto available = Pa_GetStreamReadAvailable(input_);
@@ -286,6 +316,12 @@ void Receiver::analyze(const std::int16_t* samples, std::size_t count, std::size
         return value[0] * value[0] + value[1] * value[1];
     };
     const float gain = (channels == 2 ? 2.0f : 4.0f) / fftSize_;
+    const auto spectrumLevel = [gain](float power) {
+        const float normalized = power * gain * gain;
+        if (normalized <= 1e-9f) return 0.0f;
+        const float db = 10 * std::log10(normalized);
+        return std::clamp((db + 90) / 65, 0.0f, 1.0f);
+    };
     const float firstBin = static_cast<float>(coverage.low) * fftSize_ / sampleRate_;
     const float binsPerRow = static_cast<float>(coverage.high - coverage.low) * fftSize_ /
                              (sampleRate_ * static_cast<float>(spectrum_.size() - 1));
@@ -299,6 +335,13 @@ void Receiver::analyze(const std::int16_t* samples, std::size_t count, std::size
         for (std::size_t j = 0; j < fftLength * channels; ++j)
             fftInput_[j] = window_[j / channels] * fftHistory_[j] / 32768.0f;
         fftwf_execute(transform_);
+        if (waterfallBins_.count) {
+            const auto start = waterfallFrames_.size();
+            waterfallFrames_.resize(start + waterfallBins_.count);
+            auto* waterfall = waterfallFrames_.data() + start;
+            for (int i = 0; i < waterfallBins_.count; ++i)
+                waterfall[i] = static_cast<std::uint8_t>(spectrumLevel(power(waterfallBins_.first + i)) * 255 + 0.5f);
+        }
         for (std::size_t j = 0; j < spectrum_.size(); ++j) {
             const float bin = firstBin + binsPerRow * static_cast<float>(j);
             float level = 0;
@@ -313,8 +356,7 @@ void Receiver::analyze(const std::int16_t* samples, std::size_t count, std::size
                 const float fraction = bin - lower;
                 level = power(lower) * (1.0f - fraction) + power(lower + 1) * fraction;
             }
-            const float db = 10 * std::log10(std::max(level * gain * gain, 1e-12f));
-            spectrum_[j] = std::clamp((db + 90) / 65, 0.0f, 1.0f);
+            spectrum_[j] = spectrumLevel(level);
         }
         frames_.push_back(spectrum_);
         historyCount_ = fftLength - displayHop_;

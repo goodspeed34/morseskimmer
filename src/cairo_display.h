@@ -78,11 +78,12 @@ struct CanvasColors {
 
 class SignalDisplay {
 public:
-    static constexpr int rows = static_cast<int>(Receiver::Spectrum{}.size());
     static constexpr int columns = 1024;
     void clear();
-    void append(const Receiver::Spectrum& spectrum);
+    void setRange(WaterfallRange range, std::int64_t centerHz);
+    void append(WaterfallBins bins, const std::vector<std::uint8_t>& frames, std::int64_t centerHz = 0);
     void configure(WaterfallSettings appearance);
+    void project(FrequencyView view, ReceiverBand passband, int rows, std::int64_t centerHz = 0);
     void paintOverlay(cairo_t* cr, BandmapLayout layout, ReceiverBand band, const std::vector<Channel>& channels,
                       std::uint64_t selected, bool running, BandmapLabelOptions options = {},
                       CanvasColors colors = {}) const;
@@ -93,8 +94,32 @@ public:
     std::uint64_t revision() const { return revision_; }
 
 private:
-    std::vector<std::uint8_t> levels_ = std::vector<std::uint8_t>(columns * rows);
-    std::vector<Rgba> pixels_ = std::vector<Rgba>(columns * rows);
+    struct Projection {
+        double topHz, hzPerRow;
+        ReceiverBand passband;
+        int rows;
+        std::int64_t centerHz;
+    };
+    struct RowSample {
+        std::int64_t first, last;
+        double fraction = 0;
+    };
+    struct Column {
+        std::vector<std::uint8_t> levels;
+        WaterfallBins bins;
+        std::int64_t centerHz = 0;
+    };
+    void updateRowSamples(const Column& column);
+    void projectColumn(int column);
+
+    std::array<Column, columns> history_;
+    std::optional<WaterfallRange> retainedRange_;
+    bool absoluteRange_ = false;
+    std::vector<Rgba> pixels_;
+    std::optional<Projection> projection_;
+    std::vector<RowSample> rowSamples_;
+    double rowHzPerBin_ = 0;
+    std::int64_t rowCenterHz_ = 0;
     std::array<Rgba, 256> palette_{};
     int next_ = 0;
     int captured_ = 0;

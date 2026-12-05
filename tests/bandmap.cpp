@@ -266,16 +266,93 @@ void verifyNearbySignals(const SignalDisplay& display, ReceiverBand band, Bandma
     }
 }
 
+void verifyAdaptiveWaterfall() {
+    SignalDisplay display;
+    display.configure({});
+    const auto band = receiverBand(ReceiverMode::TciIq, 384000);
+    constexpr WaterfallBins bins{-16384, 32768, 384000.0 / 32768};
+    constexpr int carrierBin = -1024;
+    constexpr int carrierHz = -12000;
+    std::vector<std::uint8_t> frames(2 * bins.count);
+    frames[carrierBin - bins.first] = 255;
+    frames[carrierBin + 4 - bins.first] = 255;
+    display.append(bins, frames);
+
+    const FrequencyView wide{0, 385, band.low, 1000};
+    const FrequencyView zoomed{0, 101, carrierHz - 50, 1};
+    const auto greenAt = [&](const FrequencyView& view, int hz, int column) {
+        return display.pixels()[view.yAt(hz) * SignalDisplay::columns + column].green;
+    };
+    display.project(wide, band, wide.bottom);
+    check(greenAt(wide, carrierHz, 0) > 240, "A narrow carrier disappeared from the wide waterfall.");
+    check(greenAt(wide, carrierHz, 1) == waterfallBackground.green, "The carrier leaked into the silent frame.");
+
+    display.project(zoomed, band, zoomed.bottom);
+    check(greenAt(zoomed, carrierHz, 0) > 240, "Zoom misplaced a carrier from the stored history.");
+    check(greenAt(zoomed, carrierHz + 47, 0) > 240, "Zoom failed to resolve two carriers in the same wide row.");
+    check(greenAt(zoomed, carrierHz + 4, 0) > waterfallBackground.green &&
+          greenAt(zoomed, carrierHz + 20, 0) == waterfallBackground.green,
+          "Zoom did not interpolate the original FFT bins.");
+    display.project(zoomed, band, zoomed.bottom * 2);
+    const int centerRow = zoomed.yAt(carrierHz) * 2;
+    check(display.pixels()[centerRow * SignalDisplay::columns].green > 230,
+          "High-DPI projection moved the carrier away from its ruler position.");
+
+    auto panned = zoomed;
+    panned.bottomHz += 2000;
+    display.project(panned, band, panned.bottom);
+    check(greenAt(panned, panned.bottomHz, 0) == waterfallBackground.green,
+          "Panning included bins from outside the visible span.");
+    display.project(zoomed, band, zoomed.bottom);
+    check(greenAt(zoomed, carrierHz, 0) > 240, "Panning back lost the historical carrier.");
+    const auto revision = display.revision();
+    frames.resize(bins.count);
+    display.append(bins, frames);
+    display.project(zoomed, band, zoomed.bottom);
+    check(display.revision() == revision && greenAt(zoomed, carrierHz, 2) > 240,
+          "Appending a frame did not update the cached waterfall column.");
+    display.project(zoomed, {carrierHz + 20, band.high, band.tick}, zoomed.bottom);
+    check(greenAt(zoomed, carrierHz, 0) == waterfallBackground.green,
+          "Bins outside the passband were displayed.");
+    display.clear();
+    display.project(zoomed, band, zoomed.bottom);
+    check(display.nextColumn() == 0 && greenAt(zoomed, carrierHz, 0) == waterfallBackground.green,
+          "Reprojecting after a reset exposed old history.");
+
+    constexpr std::int64_t origin = 14050000;
+    const WaterfallRange interested{carrierHz - 50, carrierHz + 50};
+    const WaterfallBins narrowBins{carrierBin - 2, 5, bins.hzPerBin};
+    display.setRange(interested, origin);
+    display.append(narrowBins, {0, 0, 255, 0, 0}, origin);
+    constexpr int shift = 3000, pan = 20;
+    auto retuned = zoomed;
+    retuned.bottomHz += pan - shift;
+    display.setRange({interested.low + pan - shift, interested.high + pan - shift}, origin + shift);
+    display.project(retuned, band, retuned.bottom, origin + shift);
+    check(display.framesWritten() == 1 && greenAt(retuned, carrierHz - shift, 0) > 240,
+          "An overlapping retune lost or misplaced the historical carrier.");
+    check(greenAt(retuned, carrierHz + 70 - shift, 0) == waterfallBackground.green,
+          "The newly exposed frequency range reused an old waterfall value.");
+    const int shiftedBin = carrierBin - static_cast<int>(shift / bins.hzPerBin);
+    display.append({shiftedBin + 5, 5, bins.hzPerBin}, {0, 255, 0, 0, 0}, origin + shift);
+    check(greenAt(retuned, carrierHz + 70 - shift, 1) > 240,
+          "The newly exposed frequency range did not receive live data.");
+    display.setRange(interested, origin + 100000);
+    display.project(zoomed, band, zoomed.bottom, origin + 100000);
+    check(display.framesWritten() == 0 && greenAt(zoomed, carrierHz, 0) == waterfallBackground.green,
+          "A retune to a non-overlapping span kept the previous history.");
+}
+
 void verify() {
     verifyLabels();
+    verifyAdaptiveWaterfall();
     SignalDisplay display;
     display.configure({});
     const auto band = receiverBand(ReceiverMode::Audio);
-    Receiver::Spectrum keyed{};
-    const auto bin = (800 - band.low) * (keyed.size() - 1) / (band.high - band.low);
-    for (auto i = bin - 5; i <= bin + 5; ++i) keyed[i] = 1.0f;
-    Receiver::Spectrum silence{};
-    for (int i = 0; i < 1630; ++i) display.append(i % 16 < 8 ? keyed : silence);
+    const WaterfallBins bins{band.low, band.high - band.low + 1, 1};
+    std::vector<std::uint8_t> keyed(bins.count), silence(bins.count);
+    keyed[800 - band.low] = 255;
+    for (int i = 0; i < 1630; ++i) display.append(bins, i % 16 < 8 ? keyed : silence);
     const std::vector<Channel> channels = {
         {1, 800, 20, L"N0ABC TEST 5NN", L"N0ABC", L"", L"N0ABC", L"", true, MORSEDEC_STATE_PAUSE},
         {2, 1200, 20, L"CQ K1ABC", L"K1ABC", L"CQ K1ABC", L"CQ K1ABC", L"", false, MORSEDEC_STATE_DECODING},
@@ -367,10 +444,12 @@ void verify() {
             check(marked->pixel(x, markerY) == small.pixel(x, markerY), "A frequency marker crossed the waterfall.");
     }
     const auto sample = [&](BandmapLayout layout, int ago) {
+        const auto view = layout.frequency;
+        display.project(view, band, view.bottom - view.top);
         const int x = layout.waterfallRight - ago;
         for (auto span : display.historySpans(layout.left, layout.waterfallRight)) {
             if (x < span.x || x >= span.x + span.count) continue;
-            const int row = SignalDisplay::rows - 1 - static_cast<int>(bin);
+            const int row = view.yAt(800) - view.top;
             return display.pixels()[row * SignalDisplay::columns + span.first + x - span.x];
         }
         throw std::runtime_error("The selected age fell outside the waterfall history.");
