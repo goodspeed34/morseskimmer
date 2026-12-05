@@ -457,8 +457,8 @@ msgstr "调整瀑布图对中等强度信号的伽马响应。"
 msgid "Color palette"
 msgstr "彩色调色板"
 
-msgid "Use the color palette for signal intensity, or a monochrome waterfall."
-msgstr "使用彩色调色板显示信号强度，或切换为单色瀑布图。"
+msgid "Show stronger signals in green and yellow. Clear this to use the cyan palette."
+msgstr "用绿色和黄色显示较强的信号。取消勾选可使用青色调色板。"
 
 msgid "Frequency scale (Hz per pixel)"
 msgstr "频率刻度（Hz/像素）"

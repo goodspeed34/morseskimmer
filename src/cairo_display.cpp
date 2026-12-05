@@ -36,7 +36,6 @@ void selectWaterfallFont(cairo_t* cr) {
 }
 
 Rgba waterfallColor(float level, bool useColor) {
-    constexpr Rgba monochromePeak{235, 242, 246, 255};
     const auto blend = [](Rgba low, Rgba high, float weight) {
         const auto channel = [weight](int start, int end) {
             return static_cast<std::uint8_t>(std::lround(start + (end - start) * weight));
@@ -44,14 +43,19 @@ Rgba waterfallColor(float level, bool useColor) {
         return Rgba{channel(low.red, high.red), channel(low.green, high.green),
                     channel(low.blue, high.blue), 255};
     };
-    if (!useColor) return blend(waterfallBackground, monochromePeak, level);
-
-    constexpr Rgba ramp[] = {
+    constexpr Rgba cyanRamp[] = {
         waterfallBackground, {2, 50, 66, 255}, {0, 91, 113, 255},
         {0, 166, 190, 255}, {58, 251, 255, 255},
     };
-    const float position = level * 4;
-    const int segment = std::min(3, static_cast<int>(position));
+    constexpr Rgba colorRamp[] = {
+        waterfallBackground, {2, 48, 64, 255}, {0, 87, 110, 255},
+        {0, 151, 182, 255}, {0, 229, 250, 255}, {0, 246, 155, 255},
+        {57, 244, 47, 255}, {232, 247, 23, 255}, {255, 207, 33, 255},
+    };
+    const auto* ramp = useColor ? colorRamp : cyanRamp;
+    const int segments = static_cast<int>((useColor ? std::size(colorRamp) : std::size(cyanRamp)) - 1);
+    const float position = level * segments;
+    const int segment = std::min(segments - 1, static_cast<int>(position));
     return blend(ramp[segment], ramp[segment + 1], position - segment);
 }
 

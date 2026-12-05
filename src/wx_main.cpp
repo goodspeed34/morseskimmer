@@ -1881,7 +1881,7 @@ private:
         auto* gamma = slider("Gamma", original.gamma);
         auto* palette = new wxCheckBox(&dialog, wxID_ANY, _("Color palette"));
         palette->SetValue(original.color);
-        palette->SetToolTip(_("Use the color palette for signal intensity, or a monochrome waterfall."));
+        palette->SetToolTip(_("Show stronger signals in green and yellow. Clear this to use the cyan palette."));
         layout->Add(palette, 0, wxALL, 10);
         auto* scaleRow = new wxBoxSizer(wxHORIZONTAL);
         auto* scaleLabel = new wxStaticText(&dialog, wxID_ANY, _("Frequency scale (Hz per pixel)"));

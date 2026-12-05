@@ -280,7 +280,7 @@ void verifyNearbySignals(const SignalDisplay& display, ReceiverBand band, Bandma
 
 void verifyAdaptiveWaterfall() {
     SignalDisplay display;
-    display.configure({});
+    display.configure({50, 50, 50, false});
     const auto band = receiverBand(ReceiverMode::TciIq, 384000);
     constexpr WaterfallBins bins{-16384, 32768, 384000.0 / 32768};
     constexpr int carrierBin = -1024;
@@ -359,7 +359,7 @@ void verify() {
     verifyLabels();
     verifyAdaptiveWaterfall();
     SignalDisplay display;
-    display.configure({});
+    display.configure({50, 50, 50, false});
     const auto band = receiverBand(ReceiverMode::Audio);
     const WaterfallBins bins{band.low, band.high - band.low + 1, 1};
     std::vector<std::uint8_t> keyed(bins.count), silence(bins.count);
@@ -488,10 +488,20 @@ void verify() {
         if (signal.green != sample(compact, ago + 8).green) {
             alternating = true;
             check(signal.green == waterfallBackground.green || (signal.green > 240 && signal.red < 80),
-                  "The default palette no longer produces bright cyan signals.");
+                  "The unchecked palette no longer produces bright cyan signals.");
         }
     }
     check(alternating, "The historical CW bursts did not render at the decoder frequency.");
+    display.configure({});
+    bool colorPeak = false;
+    for (int ago = 5; ago <= 34; ++ago) {
+        const auto signal = sample(compact, ago);
+        if (signal.green == waterfallBackground.green) continue;
+        check(signal.red > 220 && signal.green > 180 && signal.blue < 60,
+              "The checked palette did not recolor stored strong signals to a warm highlight.");
+        colorPeak = true;
+    }
+    check(colorPeak, "Changing palettes lost the historical CW bursts.");
     for (int x = 413; x < 520; ++x)
         check(small.pixel(x, f.yAt(800)) == 0xf8fafa, "Unconfirmed text expanded without a click.");
 }
