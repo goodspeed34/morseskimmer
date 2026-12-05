@@ -7,6 +7,7 @@
 #include <wx/filepicker.h>
 #include <wx/notebook.h>
 #include <wx/progdlg.h>
+#include <wx/scrolwin.h>
 #include <wx/spinctrl.h>
 #include <wx/wfstream.h>
 #ifdef _WIN32
@@ -177,8 +178,15 @@ struct Page {
     wxFlexGridSizer* fields = nullptr;
     std::vector<std::pair<wxWindow*, wxStaticText*>> rowLabels;
 
-    Page(wxNotebook& book, const wxString& title)
-        : window(new wxPanel(&book)), layout(new wxBoxSizer(wxVERTICAL)) {
+    Page(wxNotebook& book, const wxString& title, bool scrollVertically = false)
+        : window(nullptr), layout(new wxBoxSizer(wxVERTICAL)) {
+        if (scrollVertically) {
+            auto* scrolled = new wxScrolledWindow(&book, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxVSCROLL);
+            scrolled->SetScrollRate(0, scrolled->FromDIP(12));
+            window = scrolled;
+        } else {
+            window = new wxPanel(&book);
+        }
         window->SetSizer(layout);
         book.AddPage(window, _(title));
     }
@@ -755,7 +763,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
     op.hint("The Telnet greeting uses this identity. Enter a callsign to publish DX spots.");
 
     const auto& n = s.network;
-    Page net(*book, "Network");
+    Page net(*book, "Network", true);
     net.section("Telnet server");
     auto* telnet = net.check("Enable Telnet server", n.telnet);
     auto* address = net.text("Listen address (IPv4)", wxString::FromUTF8(n.bindAddress), 64);
