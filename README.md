@@ -157,9 +157,10 @@ packages include the Simplified Chinese translation.
    shows each decoder's status. Green means decoding, gray means paused,
    blue means locked and decoding, purple means locked and paused, and amber
    indicates acquisition. A gold ring marks the selected decoder. Click a
-   marker or track to open its transcript. The text stays open after the signal
-   ends. Focus the transcript to read a stable snapshot, and click outside it
-   to resume following live text. Press **Esc** to close it. **F4** opens the
+   marker or track to open its transcript. After the signal ends, the transcript
+   keeps its text and can resume with a single active decoder within 50 Hz in
+   the same decoding session. Focus the transcript to read a stable snapshot,
+   and click outside it to resume following live text. Press **Esc** to close it. **F4** opens the
    callsign list.
    The Bandmap tag toggles label filtering. Its menu offers **Verified Calls**
    (according to the validation level on **Calls**), **All Calls** (up to three recent

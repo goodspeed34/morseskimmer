@@ -106,6 +106,17 @@ struct CallsignPresence {
     std::chrono::steady_clock::time_point lastHeard;
 };
 
+void appendTranscriptSegment(Channel& output, const Channel& segment, std::size_t start = 0) {
+    if (start == segment.text.size()) return;
+    if (!output.text.empty()) output.text += L'\n';
+    const auto base = output.text.size();
+    output.text.append(segment.text, start, std::wstring::npos);
+    if (!segment.latestConfidentCall.empty()) output.latestConfidentCall = segment.latestConfidentCall;
+    for (const auto span : segment.callsignSpans) {
+        if (span.start >= start) output.callsignSpans.push_back({base + span.start - start, span.length});
+    }
+}
+
 struct FrequencyPin {
     FrequencyPin(int offset, ReceiverMode mode, std::int64_t rfHz, std::uint64_t generation)
         : offset(offset), mode(mode), rfHz(rfHz), generation(generation) {}
@@ -126,14 +137,7 @@ struct FrequencyPin {
         const auto& text = current->text;
         const auto start = previous == seen.end() ? 0u : static_cast<std::size_t>(
             std::mismatch(text.begin(), text.end(), previous->second.begin(), previous->second.end()).first - text.begin());
-        if (start == text.size()) return;
-        if (!output.text.empty()) output.text += L'\n';
-        const auto base = output.text.size();
-        output.text.append(text, start, std::wstring::npos);
-        if (!current->latestConfidentCall.empty()) output.latestConfidentCall = current->latestConfidentCall;
-        for (auto span : current->callsignSpans) {
-            if (span.start >= start) output.callsignSpans.push_back({base + span.start - start, span.length});
-        }
+        appendTranscriptSegment(output, *current, start);
     }
 
     void finishSegment() {
@@ -1225,11 +1229,14 @@ private:
         frequencyPin_.emplace(hz, settings_.mode, rfHz, receiver_.decoderGeneration());
         auto& pin = *frequencyPin_;
         if (snapshot) {
+            pin.history = std::move(transcriptHistory_);
             pin.current = *snapshot;
             if (wasLive) pin.decoderId = receiver_.pinDecoder(hz);
             if (pin.decoderId != snapshot->id) pin.finishSegment();
             if (!wasLive) pin.seen.clear();
         }
+        transcriptHistory_ = {};
+        selectedTranscriptGeneration_.reset();
         syncFrequencyPin();
         updateTranscript(true);
         chart_->refreshOverlay();
@@ -1337,6 +1344,8 @@ private:
             clearFrequencyPin();
             transcript_.reset();
             transcriptLive_ = false;
+            transcriptHistory_ = {};
+            selectedTranscriptGeneration_.reset();
             nextDialRead_ = {};
             if (updateVfoTarget() && frequencyPin_) syncFrequencyPin();
         } else {
@@ -1389,6 +1398,7 @@ private:
             frequency = wxString::Format(_("%d Hz"), transcript_->hz);
             wpm = transcript_->wpm;
             latestCall = transcript_->latestConfidentCall;
+            if (latestCall.empty()) latestCall = transcriptHistory_.latestConfidentCall;
             state = transcriptLive_ ? wxGetTranslation(wxString::FromUTF8(channelStateName(transcript_->state)))
                                     : _("Signal ended");
         }
@@ -1402,13 +1412,20 @@ private:
             transcriptDetails_->SetToolTip(details);
         }
         if (!force && wxWindow::FindFocus() == transcriptText_) return;
-        Channel pinnedOutput{};
+        Channel output{};
+        const Channel* shown = &output;
         if (frequencyPin_) {
-            pinnedOutput = frequencyPin_->history;
-            frequencyPin_->appendCurrent(pinnedOutput);
+            output = frequencyPin_->history;
+            frequencyPin_->appendCurrent(output);
+        } else if (transcript_) {
+            if (transcriptHistory_.text.empty()) {
+                shown = &*transcript_;
+            } else {
+                output = transcriptHistory_;
+                appendTranscriptSegment(output, *transcript_);
+            }
         }
-        const auto& channel = !frequencyPin_ && transcript_ ? *transcript_ : pinnedOutput;
-        refreshTranscriptText(*transcriptText_, wxString(channel.text), channel.callsignSpans, transcriptSpans_);
+        refreshTranscriptText(*transcriptText_, wxString(shown->text), shown->callsignSpans, transcriptSpans_);
     }
 
     void select(std::uint64_t id, bool reveal = false) {
@@ -1417,18 +1434,21 @@ private:
         if (!id) {
             transcript_.reset();
             transcriptLive_ = false;
+            selectedTranscriptGeneration_.reset();
         } else {
             const auto channel = std::find_if(channels_.begin(), channels_.end(),
                                               [id](const Channel& item) { return item.id == id; });
             if (channel == channels_.end()) return;
             transcript_ = *channel;
             transcriptLive_ = true;
+            selectedTranscriptGeneration_ = receiver_.decoderGeneration();
             if (!channel->callsigns.empty() && rfOrigin()) {
                 const auto first = channel->callsigns.substr(0, channel->callsigns.find(L' '));
                 network_.announceSelection(std::string(first.begin(), first.end()),
                                            rfOrigin() + rfDirection() * channel->hz);
             }
         }
+        transcriptHistory_ = {};
         updateQsyControls();
         updateTranscript(true);
         if (transcript_ && reveal) {
@@ -1519,9 +1539,31 @@ private:
             syncFrequencyPin();
             updateTranscript(targetChanged);
             if (previousId != frequencyPin_->decoderId) chart_->refreshOverlay();
-        } else if (const auto selected = liveId()) {
-            const auto channel = std::find_if(channels_.begin(), channels_.end(),
-                                              [selected](const Channel& item) { return item.id == selected; });
+        } else if (transcript_ && selectedTranscriptGeneration_) {
+            const bool wasLive = transcriptLive_;
+            const bool sameSession = *selectedTranscriptGeneration_ == generation;
+            auto channel = channels_.end();
+            if (sameSession && wasLive) {
+                channel = std::find_if(channels_.begin(), channels_.end(), [this](const Channel& item) {
+                    return item.id == transcript_->id;
+                });
+            }
+            if (sameSession && channel == channels_.end() && (!transcriptRfHz_ || origin)) {
+                const auto anchor = transcriptRfHz_ ? (transcriptRfHz_ - origin) * direction : transcript_->hz;
+                const auto nearbyActive = [anchor](const Channel& item) {
+                    return std::abs(item.hz - anchor) <= transcriptPinToleranceHz &&
+                           (item.state == MORSEDEC_STATE_DECODING || item.state == MORSEDEC_STATE_LOCKED_DECODING);
+                };
+                const auto candidate = std::find_if(channels_.begin(), channels_.end(), nearbyActive);
+                if (candidate != channels_.end() &&
+                    std::none_of(std::next(candidate), channels_.end(), nearbyActive)) {
+                    if (candidate->id != transcript_->id) {
+                        appendTranscriptSegment(transcriptHistory_, *transcript_);
+                        *transcript_ = *candidate;
+                    }
+                    channel = candidate;
+                }
+            }
             transcriptLive_ = channel != channels_.end();
             if (transcriptLive_) {
                 if (!channel->text.empty()) *transcript_ = *channel;
@@ -1531,6 +1573,10 @@ private:
                 }
             }
             updateTranscript();
+            if (wasLive != transcriptLive_) {
+                chart_->refreshOverlay();
+                if (visible(scope_)) scopeChart_->Refresh(false);
+            }
         } else if (targetChanged) updateTranscript(true);
         if (callsChanged) updateCalls();
         if (countChanged) status();
@@ -2474,6 +2520,8 @@ private:
     int wheel_ = 0;
     std::vector<Channel> channels_;
     std::optional<Channel> transcript_;
+    Channel transcriptHistory_{};
+    std::optional<std::uint64_t> selectedTranscriptGeneration_;
     std::optional<FrequencyPin> frequencyPin_;
     std::int64_t transcriptRfHz_ = 0;
     std::vector<CallsignSpan> transcriptSpans_;
