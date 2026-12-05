@@ -227,6 +227,20 @@ void showLicenses(wxWindow* parent) {
     dialog.ShowModal();
 }
 
+void showAbout(wxWindow* parent) {
+    wxDialog dialog(parent, wxID_ANY, _("About Morse Skimmer"));
+    const auto* details = wxTRANSLATE(
+        "Morse Skimmer %s\nCopyright © 2026 Gong BI1XJT <BI1XJT@rad1o.cn>\nGPL-3.0-or-later · CW decoding by libmorsedec");
+    const auto text = wxString::Format(wxGetTranslation(wxString::FromUTF8(details)), wxString::FromUTF8(MS_VERSION));
+    auto* layout = new wxBoxSizer(wxVERTICAL);
+    const int margin = dialog.FromDIP(12);
+    layout->Add(new wxStaticText(&dialog, wxID_ANY, text), 0, wxALL, margin);
+    layout->Add(dialog.CreateButtonSizer(wxOK), 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, margin);
+    dialog.SetSizerAndFit(layout);
+    dialog.CentreOnParent();
+    dialog.ShowModal();
+}
+
 struct Tool {
     int action;
     const char* label;
@@ -2260,15 +2274,7 @@ private:
                     throw std::runtime_error("Could not open the Morse Skimmer source code page.");
                 break;
             case Licenses: showLicenses(this); break;
-            case wxID_ABOUT:
-                // The zero asks for no icon of its own: wx supplies an information
-                // icon by default, and messageIcon turns that into wxICON_NONE for
-                // the AppImage, whose GTK cannot draw it.
-                wxMessageBox(wxString::Format(
-                                 _("Morse Skimmer %s\nCopyright © 2026 Gong BI1XJT <BI1XJT@rad1o.cn>\nGPL-3.0-or-later · CW decoding by libmorsedec"),
-                                 wxString::FromUTF8(MS_VERSION)),
-                             _("About Morse Skimmer"), wxOK | messageIcon(0), this);
-                break;
+            case wxID_ABOUT: showAbout(this); break;
             default: return;
             }
         } catch (const std::exception& error) {
