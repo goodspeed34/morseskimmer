@@ -541,18 +541,38 @@ void SignalDisplay::paintOverlay(cairo_t* cr, BandmapLayout layout, ReceiverBand
     }
 }
 
+namespace {
+struct ScopePlot {
+    int left, top, right, bottom, low, high;
+
+    double xAt(double hz) const {
+        return left + (hz - low) * (right - left) / (high - low);
+    }
+};
+
+std::optional<ScopePlot> scopePlot(int width, int height, ReceiverBand band, std::optional<ReceiverBand> viewport) {
+    const int low = viewport ? std::max(band.low, viewport->low) : band.low;
+    const int high = viewport ? std::min(band.high, viewport->high) : band.high;
+    if (width < 45 || height < 40 || high <= low) return {};
+    return ScopePlot{14, 8, width - 24, height - 24, low, high};
+}
+}
+
+std::optional<int> bandScopeFrequencyAt(int width, int height, int x, int y, ReceiverBand band,
+                                       std::optional<ReceiverBand> viewport) {
+    const auto plot = scopePlot(width, height, band, viewport);
+    if (!plot || x < plot->left || x > plot->right || y < plot->top || y > plot->bottom) return {};
+    const double fraction = static_cast<double>(x - plot->left) / (plot->right - plot->left);
+    const int hz = plot->low + static_cast<int>(std::lround(fraction * (plot->high - plot->low)));
+    return std::min(hz, band.high - 1);
+}
+
 void paintBandScope(cairo_t* cr, int width, int height, ReceiverBand band,
                     const Receiver::Spectrum& spectrum, std::optional<int> selected, bool live, CanvasColors colors,
                     std::optional<ReceiverBand> viewport) {
-    if (width < 45 || height < 40) return;
-    constexpr int left = 14, top = 8;
-    const int right = width - 24, bottom = height - 24;
-    const int low = viewport ? std::max(band.low, viewport->low) : band.low;
-    const int high = viewport ? std::min(band.high, viewport->high) : band.high;
-    if (high <= low) return;
-    const auto xAt = [&](double hz) {
-        return left + (hz - low) * (right - left) / (high - low);
-    };
+    const auto plot = scopePlot(width, height, band, viewport);
+    if (!plot) return;
+    const auto [left, top, right, bottom, low, high] = *plot;
     cairo_set_font_size(cr, 11);
     cairo_set_line_width(cr, 1);
     color(cr, colors.foreground, 0.25);
@@ -566,7 +586,7 @@ void paintBandScope(cairo_t* cr, int width, int height, ReceiverBand band,
     const int firstTick = viewport ? low + (tick - low % tick) % tick
                                    : band.low < 0 ? band.low - band.low % tick : tick;
     for (int hz = firstTick; hz <= high; hz += tick) {
-        const auto x = xAt(hz);
+        const auto x = plot->xAt(hz);
         color(cr, colors.foreground, 0.25);
         cairo_move_to(cr, x + .5, top);
         cairo_line_to(cr, x + .5, bottom);
@@ -578,26 +598,27 @@ void paintBandScope(cairo_t* cr, int width, int height, ReceiverBand band,
         text(cr, std::clamp(x - labelWidth / 2, 4.0, std::max(4.0, width - labelWidth - 4)),
              bottom + 16, label, colors.foreground);
     }
-    if (!live) return;
-    cairo_save(cr);
-    cairo_rectangle(cr, left, top, right - left, bottom - top + 1);
-    cairo_clip(cr);
-    color(cr, colors.foreground);
-    const double hzPerBin = static_cast<double>(band.high - band.low) / (spectrum.size() - 1);
-    const auto firstBin = static_cast<std::size_t>(std::floor((low - band.low) / hzPerBin));
-    const auto lastBin = std::min(spectrum.size() - 1,
-                                 static_cast<std::size_t>(std::ceil((high - band.low) / hzPerBin)));
-    for (auto i = firstBin; i <= lastBin; ++i) {
-        const double x = xAt(band.low + i * hzPerBin);
-        const double y = bottom - spectrum[i] * (bottom - top);
-        if (i == firstBin) cairo_move_to(cr, x, y);
-        else cairo_line_to(cr, x, y);
+    if (live) {
+        cairo_save(cr);
+        cairo_rectangle(cr, left, top, right - left, bottom - top + 1);
+        cairo_clip(cr);
+        color(cr, colors.foreground);
+        const double hzPerBin = static_cast<double>(band.high - band.low) / (spectrum.size() - 1);
+        const auto firstBin = static_cast<std::size_t>(std::floor((low - band.low) / hzPerBin));
+        const auto lastBin = std::min(spectrum.size() - 1,
+                                     static_cast<std::size_t>(std::ceil((high - band.low) / hzPerBin)));
+        for (auto i = firstBin; i <= lastBin; ++i) {
+            const double x = plot->xAt(band.low + i * hzPerBin);
+            const double y = bottom - spectrum[i] * (bottom - top);
+            if (i == firstBin) cairo_move_to(cr, x, y);
+            else cairo_line_to(cr, x, y);
+        }
+        cairo_stroke(cr);
+        cairo_restore(cr);
     }
-    cairo_stroke(cr);
-    cairo_restore(cr);
     if (selected && *selected >= low && *selected <= high) {
         color(cr, readableAccent(colors.highlight, colors, 3));
-        const auto x = xAt(*selected);
+        const auto x = plot->xAt(*selected);
         cairo_move_to(cr, x + .5, top);
         cairo_line_to(cr, x + .5, bottom);
         cairo_stroke(cr);

@@ -1134,10 +1134,7 @@ private:
         if (y < frequency.top || y >= frequency.bottom || x < 0 || x >= plot_.right) return;
         if (e.ShiftDown() && x >= plot_.left && x < plot_.scaleRight) {
             const int hz = frequency.hzAt(y);
-            if (hz >= waterfallBand_.low && hz < waterfallBand_.high) {
-                const auto origin = rfOrigin();
-                pinFrequency(hz, origin ? origin + rfDirection() * hz : 0);
-            }
+            if (hz >= waterfallBand_.low && hz < waterfallBand_.high) pinFrequency(hz);
             return;
         }
         if (x < plot_.left) {
@@ -1197,6 +1194,11 @@ private:
         return static_cast<int>(hz);
     }
 
+    void pinFrequency(int hz) {
+        const auto origin = rfOrigin();
+        pinFrequency(hz, origin ? origin + rfDirection() * hz : 0);
+    }
+
     void pinFrequency(int hz, std::int64_t rfHz, const Channel* selected = nullptr) {
         const bool wasLive = transcriptLive_;
         const auto snapshot = selected ? std::optional<Channel>(*selected) : std::nullopt;
@@ -1213,6 +1215,7 @@ private:
         syncFrequencyPin();
         updateTranscript(true);
         chart_->refreshOverlay();
+        if (visible(scope_)) scopeChart_->Refresh(false);
     }
 
     void clearFrequencyPin() {
@@ -1227,6 +1230,7 @@ private:
         frequencyPin_.reset();
         updateTranscript(true);
         chart_->refreshOverlay();
+        if (visible(scope_)) scopeChart_->Refresh(false);
     }
 
     void syncFrequencyPin() {
@@ -1577,6 +1581,13 @@ private:
         updateQsyControls();
     }
 
+    std::optional<ReceiverBand> scopeViewport(ReceiverBand band) const {
+        const auto& view = plot_.frequency;
+        if (viewedVfoOffset_ && view.bottom - view.top > 1)
+            return ReceiverBand{view.bottomHz, view.hzAt(view.top), band.tick};
+        return {};
+    }
+
     void toggleTool(int action) {
         auto*& window = action == Scope ? scope_ : calls_;
         if (!window) {
@@ -1591,16 +1602,18 @@ private:
                 window->SetMinClientSize(wxSize(FromDIP(150), FromDIP(48)));
                 scopeChart_ = new Chart(window, [this](auto* cr, int w, int h, CanvasColors colors) {
                     const auto band = receiverCoverage();
-                    const auto& view = plot_.frequency;
-                    std::optional<ReceiverBand> viewport;
-                    if (viewedVfoOffset_ && view.bottom - view.top > 1)
-                        viewport = ReceiverBand{view.bottomHz, view.hzAt(view.top), band.tick};
                     paintBandScope(cr, w, h, band, filteredSpectrum(receiver_.spectrum()),
                                    frequencyPin_ ? pinnedOffset() : liveId() ? std::optional<int>(transcript_->hz) : std::nullopt,
                                    receiver_.running(),
-                                   colors, viewport);
+                                   colors, scopeViewport(band));
                 });
-                scopeChart_->SetToolTip(_("Band Scope shows the receiver spectrum; the marker identifies the selected signal."));
+                scopeChart_->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent& event) {
+                    const auto band = receiverCoverage();
+                    const auto size = scopeChart_->GetClientSize();
+                    if (const auto hz = bandScopeFrequencyAt(size.x, size.y, event.GetX(), event.GetY(),
+                                                           band, scopeViewport(band))) pinFrequency(*hz);
+                });
+                scopeChart_->SetToolTip(_("Click the spectrum to pin a frequency."));
             } else {
                 callsList_ = new wxListCtrl(window, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                                             wxLC_REPORT | wxLC_SINGLE_SEL);

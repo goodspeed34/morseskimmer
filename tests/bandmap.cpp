@@ -87,6 +87,18 @@ void verifyFollowedSpectrum() {
         return canvas.pixel(30, traceY) == foreground || canvas.pixel(30, traceY - 1) == foreground;
     };
     check(hasHighTrace(lower) && !hasHighTrace(upper), "Band Scope did not select the bins in the followed span.");
+    const int midpoint = (14 + width - 24) / 2;
+    check(bandScopeFrequencyAt(width, height, midpoint, 40, coverage) == 0 &&
+          bandScopeFrequencyAt(width, height, midpoint, 40, coverage, firstView) == -4000 &&
+          bandScopeFrequencyAt(width, height, midpoint, 40, coverage, secondView) == 4000,
+          "Band Scope mapped a click to the wrong frequency in the current span.");
+    const auto audio = receiverBand(ReceiverMode::Audio);
+    check(bandScopeFrequencyAt(width, height, midpoint, 40, audio) == 1550 &&
+          bandScopeFrequencyAt(width, height, width - 24, 40, audio) == audio.high - 1,
+          "Band Scope mapped an audio click outside the receiver coverage.");
+    check(!bandScopeFrequencyAt(width, height, 13, 40, coverage) &&
+          !bandScopeFrequencyAt(width, height, midpoint, height - 23, coverage),
+          "Band Scope mapped a click outside the plot to a frequency.");
 }
 
 void verifyScrollIndicator(const SignalDisplay& display, BandmapLayout layout) {

@@ -391,8 +391,8 @@ msgstr "以紧凑视图显示接收机频率范围内的信号强度。"
 msgid "Activate a row to select that signal and open its transcript."
 msgstr "激活某一行以选择该信号并打开其解码文本。"
 
-msgid "Band Scope shows the receiver spectrum; the marker identifies the selected signal."
-msgstr "波段示波器显示接收机频谱，标记指示当前选中的信号。"
+msgid "Click the spectrum to pin a frequency."
+msgstr "点击频谱可锁定频率。"
 
 msgid "Activate a row to open its transcript while the signal is still being decoded."
 msgstr "当信号仍在解码时，激活该行可打开其实时解码文本。"

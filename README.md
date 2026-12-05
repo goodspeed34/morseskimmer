@@ -197,7 +197,8 @@ transcript the full main content area.
 Use **View → Toolbar** to show or hide the main toolbar.
 
 To follow a frequency through a CW exchange, open a signal transcript and click
-**Pin frequency**, or Shift-click the desired frequency in the waterfall.
+**Pin frequency**, Shift-click the desired frequency in the waterfall, or click
+it in Band Scope.
 The transcript stays open during quiet gaps and can follow an unambiguous
 reply within 50 Hz of the pin. Click **Unpin frequency** to stop following
 while keeping the collected text visible.
