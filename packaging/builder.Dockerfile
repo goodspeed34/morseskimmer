@@ -18,6 +18,8 @@ ARG WX_SHA256=fb90f9538bffd6a02edbf80037a0c14c2baf9f509feac8f76ab2a5e4321f112b
 ARG MESON_VERSION=1.3.2
 ARG LINUXDEPLOY_VERSION=1-alpha-20251107-1
 ARG GTK_PLUGIN_COMMIT=7a3fbc31a9e5075073ff8790f26effbac5f84453
+ARG PORTAUDIO_REVISION=4587471ea9f6b45e69f96c213f9d9512c2fff3b7
+ARG PORTAUDIO_SHA256=fa84ca4465ac5b7b13845818437c36e601a8c8ee8f2a35b464df9528ced3b0e6
 
 
 FROM alpine:3.21 AS runtime
@@ -170,3 +172,10 @@ RUN set -eux; \
     install -Dm644 debian/copyright /usr/local/share/morseskimmer/licenses/gdk-pixbuf/copyright; \
     cd /; rm -rf /tmp/gdk-pixbuf* /var/lib/apt/lists/*; \
     rm /etc/apt/sources.list.d/pixbuf-src.list
+
+# Jammy's PortAudio predates the PulseAudio host API. This revision also keeps
+# ALSA available when no PulseAudio server is running.
+ARG PORTAUDIO_REVISION
+ARG PORTAUDIO_SHA256
+COPY packaging/build-portaudio.sh /tmp/build-portaudio.sh
+RUN sh /tmp/build-portaudio.sh && rm /tmp/build-portaudio.sh

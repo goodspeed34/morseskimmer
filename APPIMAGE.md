@@ -9,7 +9,7 @@ tools/build-appimage-docker.sh
 
 The script writes `dist/MorseSkimmer-<version>-x86_64.AppImage`.
 
-It builds two images. The first, `morseskimmer-builder:22.04-v3`, is the reusable
+It builds two images. The first, `morseskimmer-builder:22.04-v4`, is the reusable
 environment: the toolchain, the rebuilt libraries, and the packaging tools. It
 holds nothing that depends on the source, so it is built once and kept, and every
 later run reuses it. The initial library build takes several minutes. The
@@ -21,8 +21,11 @@ AppImage.
 ```
 
 If the host cannot mount AppImages with FUSE, set
-`APPIMAGE_EXTRACT_AND_RUN=1` when launching the executable. For desktop
-playback capture, the host needs PulseAudio or PipeWire with `pipewire-pulse`.
+`APPIMAGE_EXTRACT_AND_RUN=1` when launching the executable. Recording through
+the sound server and desktop playback capture both work with PulseAudio or
+PipeWire with `pipewire-pulse`. Under **Settings → Audio**, set **Capture from**
+to **Recording device** and select a **PulseAudio** input to record through
+either server.
 
 ## Build options
 
@@ -69,8 +72,8 @@ The build links wxWidgets, PortAudio, single-precision FFTW and libcurl
 statically, allowing the linker to discard unused sections. The UI is compiled
 for size. The receiver, decoder and FFTW keep release-speed optimization, with
 scalar, SSE2 and runtime-dispatched AVX FFT solvers. The packaged PortAudio
-build omits JACK. The PulseAudio client bundles its private helpers and drops
-server-only code.
+build enables ALSA and PulseAudio. The PulseAudio client bundles its private
+helpers and drops server-only code.
 
 Packaging keeps the built-in PNG loader and drops GTK print backends, external
 input-method modules, GObject introspection data and other image loaders. It
@@ -88,7 +91,7 @@ one.
 The version and checksum build arguments are at the top of
 [packaging/builder.Dockerfile](packaging/builder.Dockerfile). When changing the
 wxWidgets version, update its SHA-256 and rebuild with `--rebuild-builder`.
-The bundle embeds wxWidgets, single-precision FFTW, the ALSA build of PortAudio,
+The bundle embeds wxWidgets, single-precision FFTW, PortAudio with ALSA and PulseAudio,
 and the HTTP(S) build of libcurl. It includes GTK and the
 PulseAudio client, and uses the host's glibc, C++ runtime, graphics stack,
 ALSA library, CA certificates, and sound server. FLrig uses libcurl for
@@ -98,9 +101,9 @@ WebSockets.
 These Docker commands perform the same build and copy steps.
 
 ```sh
-docker build -f packaging/builder.Dockerfile -t morseskimmer-builder:22.04-v3 .
+docker build -f packaging/builder.Dockerfile -t morseskimmer-builder:22.04-v4 .
 docker build -f packaging/appimage.Dockerfile \
-  --build-arg BUILDER_IMAGE=morseskimmer-builder:22.04-v3 \
+  --build-arg BUILDER_IMAGE=morseskimmer-builder:22.04-v4 \
   -t morseskimmer-appimage .
 mkdir -p dist
 docker run --rm --user "$(id -u):$(id -g)" \

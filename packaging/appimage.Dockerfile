@@ -9,7 +9,7 @@
 # tools/build-appimage-docker.sh builds the builder image when it is missing and
 # then builds this one, and copies the AppImage out. See APPIMAGE.md.
 
-ARG BUILDER_IMAGE=morseskimmer-builder:22.04-v3
+ARG BUILDER_IMAGE=morseskimmer-builder:22.04-v4
 
 FROM ${BUILDER_IMAGE} AS build
 

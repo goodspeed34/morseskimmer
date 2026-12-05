@@ -8,16 +8,10 @@ cd "$work"
 sed -n 's/^deb /deb-src /p' /etc/apt/sources.list > /etc/apt/sources.list.d/client-src.list
 apt-get update -qq
 apt-get install -y --no-install-recommends m4 libsystemd-dev libsndfile1-dev libasyncns-dev libx11-xcb-dev libssl-dev
-apt-get source curl pulseaudio portaudio19 gtk+3.0 fftw3
+apt-get source curl pulseaudio gtk+3.0 fftw3
 
 export CFLAGS="-Os -ffunction-sections -fdata-sections"
 export LDFLAGS="-Wl,--gc-sections,--as-needed"
-(
-    cd portaudio19-*/
-    ./configure --enable-static --disable-shared --with-alsa --without-jack
-    make -j"$(nproc)" lib/libportaudio.la
-    make install
-)
 (
     cd curl-*/
     # FLrig uses HTTP POST and the callsign database uses HTTPS with redirects.
@@ -81,7 +75,7 @@ export LDFLAGS="-Wl,--gc-sections,--as-needed"
         ln -sf "lib$library-3.so.0" "/usr/local/lib/lib$library-3.so"
     done
 )
-for source in portaudio19-* curl-* pulseaudio-* gtk+3.0-* fftw3-*; do
+for source in curl-* pulseaudio-* gtk+3.0-* fftw3-*; do
     install -Dm644 "$source/debian/copyright" "/usr/local/share/morseskimmer/licenses/$source/copyright"
 done
 ldconfig
