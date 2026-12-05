@@ -94,10 +94,10 @@ msgid "Keep Menu Bar"
 msgstr "保留菜单栏"
 
 msgid "Band &Scope\tF3"
-msgstr "波段示波器(&S)\tF3"
+msgstr "频谱(&S)\tF3"
 
 msgid "Show or hide the separate band scope window."
-msgstr "显示或隐藏独立的波段示波器窗口。"
+msgstr "显示或隐藏独立的频谱窗口。"
 
 msgid "&Callsigns\tF4"
 msgstr "呼号(&C)\tF4"
@@ -139,7 +139,7 @@ msgid "&Blind Mode"
 msgstr "盲解模式(&B)"
 
 msgid "Pause decoding while keeping the waterfall and scope active."
-msgstr "暂停解码，同时保持瀑布图和示波器运行。"
+msgstr "暂停解码，同时保持瀑布图和频谱运行。"
 
 msgid "Close &Transcript\tEscape"
 msgstr "关闭信号文本(&T)\tEscape"
@@ -193,7 +193,7 @@ msgid "Receiver"
 msgstr "接收机"
 
 msgid "Scope"
-msgstr "示波器"
+msgstr "频谱"
 
 msgid "Callsigns"
 msgstr "呼号"
@@ -383,7 +383,7 @@ msgid "  |  %d WPM"
 msgstr "  |  %d WPM"
 
 msgid "Band Scope"
-msgstr "波段示波器"
+msgstr "频谱"
 
 msgid "A compact view of signal power across the receiver's frequency range."
 msgstr "以紧凑视图显示接收机频率范围内的信号强度。"
@@ -556,7 +556,7 @@ msgid "Radio"
 msgstr "无线电"
 
 msgid "3 kHz radio"
-msgstr "3 kHz 无线电"
+msgstr "3 kHz 电台"
 
 msgid "SDR I/Q (IF)"
 msgstr "SDR I/Q (中频)"
@@ -688,7 +688,7 @@ msgid "Sample rate"
 msgstr "采样率"
 
 msgid "Use mono audio for a 3 kHz radio, or stereo audio carrying I and Q for SDR I/Q (IF)."
-msgstr "3 kHz 无线电使用单声道音频；SDR I/Q (中频) 使用分别承载 I 和 Q 的立体声音频。"
+msgstr "3 kHz 电台使用单声道音频；SDR I/Q (中频) 使用分别承载 I 和 Q 的立体声音频。"
 
 msgid "For silent playback, mute the speakers and leave the selected application unmuted in Volume Mixer."
 msgstr "如需静音播放，请将扬声器静音，并在音量混合器中保持所选应用程序未静音。"
