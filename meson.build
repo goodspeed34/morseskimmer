@@ -90,7 +90,7 @@ if windows
 else
   deps += [dependency('wxwidgets', version: '>=3.2', modules: ['gl', 'core', 'net', 'base']), dependency('libcurl')]
   if host_machine.system() == 'darwin'
-    deps += dependency('appleframeworks', modules: ['OpenGL'])
+    deps += [dependency('appleframeworks', modules: ['OpenGL']), cpp.find_library('objc')]
   else
     deps += dependency('gl')
   endif

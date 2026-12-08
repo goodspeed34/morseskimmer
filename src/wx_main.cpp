@@ -39,6 +39,10 @@
 #include <stdexcept>
 #include <tuple>
 
+#ifdef __APPLE__
+#include <objc/message.h>
+#endif
+
 #ifdef __linux__
 #include <cerrno>
 #include <cstdio>
@@ -53,6 +57,19 @@ constexpr int waterfallBottomInset = 8;
 constexpr int mainWindowMinWidth = 620;
 constexpr int transcriptPinToleranceHz = 50;
 constexpr int callsignMatchToleranceHz = 50;
+
+void setAlwaysOnTop(wxFrame& window, bool enabled) {
+    const auto style = window.GetWindowStyleFlag();
+    window.SetWindowStyleFlag(enabled ? style | wxSTAY_ON_TOP : style & ~wxSTAY_ON_TOP);
+#ifdef __APPLE__
+    // Cocoa tool panels normally disappear when another app becomes active.
+    if (window.HasFlag(wxFRAME_TOOL_WINDOW)) {
+        const auto setHidesOnDeactivate = reinterpret_cast<void (*)(id, SEL, BOOL)>(objc_msgSend);
+        setHidesOnDeactivate(reinterpret_cast<id>(window.GetWXWindow()),
+                             sel_registerName("setHidesOnDeactivate:"), !enabled);
+    }
+#endif
+}
 
 void refreshTranscriptText(wxTextCtrl& control, const wxString& text, const std::vector<CallsignSpan>& spans,
                            std::vector<CallsignSpan>& previousSpans) {
@@ -677,7 +694,7 @@ private:
         view->AppendSeparator();
         view->Append(Waterfall, _("&Waterfall Settings..."), _("Adjust the waterfall frequency scale and appearance."));
         view->Append(Setup, _("&Settings..."), _("Configure receiver, audio, radio control, and decoding options."));
-        view->AppendCheckItem(AlwaysOnTop, _("Always on &Top"), _("Keep the main window above other windows."));
+        view->AppendCheckItem(AlwaysOnTop, _("Always on &Top"), _("Keep Morse Skimmer windows above other windows."));
         auto* commands = new wxMenu;
         commands->Append(ReadDial, _("&Read Dial Frequency"), _("Read the radio's current dial frequency."));
         commands->Append(Tune, _("&Tune at...\tCtrl+F"), _("Enter a frequency in hertz and tune the radio."));
@@ -1663,6 +1680,7 @@ private:
             window = new wxFrame(this, wxID_ANY, scope ? _("Band Scope") : _("Callsigns"), wxDefaultPosition,
                                  scope ? wxSize(630, 150) : wxSize(335, 380),
                                  wxCAPTION | wxCLOSE_BOX | wxFRAME_TOOL_WINDOW | wxRESIZE_BORDER);
+            if (onTop_) setAlwaysOnTop(*window, true);
             window->SetToolTip(scope ? _("A compact view of signal power across the receiver's frequency range.")
                                      : _("Activate a row to select that signal and open its transcript."));
             setWindowTransitions(*window, settings_.misc.disableAnimation);
@@ -2252,8 +2270,9 @@ private:
                 break;
             case AlwaysOnTop:
                 onTop_ = !onTop_;
-                SetWindowStyleFlag(onTop_ ? GetWindowStyleFlag() | wxSTAY_ON_TOP
-                                          : GetWindowStyleFlag() & ~wxSTAY_ON_TOP);
+                setAlwaysOnTop(*this, onTop_);
+                if (scope_) setAlwaysOnTop(*scope_, onTop_);
+                if (calls_) setAlwaysOnTop(*calls_, onTop_);
                 break;
             case Blind:
                 receiver_.setDecoding(blind_);

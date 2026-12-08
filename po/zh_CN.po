@@ -120,8 +120,8 @@ msgstr "配置接收机、音频、无线电控制和解码选项。"
 msgid "Always on &Top"
 msgstr "窗口置顶(&T)"
 
-msgid "Keep the main window above other windows."
-msgstr "使主窗口始终显示在其他窗口上方。"
+msgid "Keep Morse Skimmer windows above other windows."
+msgstr "使 Morse Skimmer 窗口始终显示在其他窗口上方。"
 
 msgid "&Read Dial Frequency"
 msgstr "读取当前频率(&R)"
