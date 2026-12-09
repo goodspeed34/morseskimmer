@@ -58,6 +58,7 @@ void Receiver::clearSpectrum() {
     historyCount_ = 0;
     frames_.clear();
     waterfallFrames_.clear();
+    waterfallFloorDb_.reset();
 }
 
 void Receiver::resetDecoders() {
@@ -146,6 +147,7 @@ void Receiver::configureSpectrum(int sampleRate) {
     fftHistory_ = std::move(history);
     fftSize_ = size;
     sampleRate_ = sampleRate;
+    waterfallFloorDb_.reset();
     displayHop_ = hop;
     const double hzPerBin = static_cast<double>(sampleRate) / size;
     if (iq) {
@@ -164,6 +166,12 @@ void Receiver::configureSpectrum(int sampleRate) {
 void Receiver::setWaterfallRange(WaterfallRange range) {
     waterfallRange_ = range;
     updateWaterfallBins();
+}
+
+void Receiver::setWaterfallAutoLevel(bool enabled) {
+    if (waterfallAutoLevel_ == enabled) return;
+    waterfallAutoLevel_ = enabled;
+    waterfallFloorDb_.reset();
 }
 
 void Receiver::updateWaterfallBins() {
@@ -322,6 +330,17 @@ void Receiver::analyze(const std::int16_t* samples, std::size_t count, std::size
         const float db = 10 * std::log10(normalized);
         return std::clamp((db + 90) / 65, 0.0f, 1.0f);
     };
+    const auto decibels = [gain](float power) {
+        return 10.0f * std::log10(std::max(power * gain * gain, 1e-14f));
+    };
+    // Smooth over time so the color scale doesn't jump with individual CW marks.
+    const float floorBlend = -std::expm1(-displayHop_ / (1.5f * sampleRate_));
+    const auto waterfallLevel = [&](float power) {
+        if (!waterfallFloorDb_) return spectrumLevel(power);
+        // Keep strong carriers from saturating across several bins when the floor is low.
+        const float span = -25.0f - *waterfallFloorDb_;
+        return std::clamp((decibels(power) - *waterfallFloorDb_) / span, 0.0f, 1.0f);
+    };
     const float firstBin = static_cast<float>(coverage.low) * fftSize_ / sampleRate_;
     const float binsPerRow = static_cast<float>(coverage.high - coverage.low) * fftSize_ /
                              (sampleRate_ * static_cast<float>(spectrum_.size() - 1));
@@ -336,11 +355,23 @@ void Receiver::analyze(const std::int16_t* samples, std::size_t count, std::size
             fftInput_[j] = window_[j / channels] * fftHistory_[j] / 32768.0f;
         fftwf_execute(transform_);
         if (waterfallBins_.count) {
+            if (waterfallAutoLevel_) {
+                // Sample the capture band so panning or zooming does not change the reference level.
+                std::array<float, 128> noise;
+                const int bins = std::min(captureBins_.count, static_cast<int>(noise.size()));
+                for (int i = 0; i < bins; ++i)
+                    noise[i] = power(captureBins_.first + (2 * i + 1) * captureBins_.count / (2 * bins));
+                auto median = noise.begin() + bins / 2;
+                std::nth_element(noise.begin(), median, noise.begin() + bins);
+                const float target = std::clamp(decibels(*median) + 6.0f, -130.0f, -45.0f);
+                const auto previous = waterfallFloorDb_.value_or(target);
+                waterfallFloorDb_ = previous + floorBlend * (target - previous);
+            }
             const auto start = waterfallFrames_.size();
             waterfallFrames_.resize(start + waterfallBins_.count);
             auto* waterfall = waterfallFrames_.data() + start;
             for (int i = 0; i < waterfallBins_.count; ++i)
-                waterfall[i] = static_cast<std::uint8_t>(spectrumLevel(power(waterfallBins_.first + i)) * 255 + 0.5f);
+                waterfall[i] = static_cast<std::uint8_t>(waterfallLevel(power(waterfallBins_.first + i)) * 255 + 0.5f);
         }
         for (std::size_t j = 0; j < spectrum_.size(); ++j) {
             const float bin = firstBin + binsPerRow * static_cast<float>(j);

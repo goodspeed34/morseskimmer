@@ -30,8 +30,15 @@ Shift-click the waterfall to pin the transcript to a frequency through gaps
 between transmissions. With radio control configured, **Follow VFO** tracks
 the dial and **QSY** tunes to the selected signal.
 
+The waterfall adjusts its colors to the noise floor by default. Clear
+**Auto level** under **View → Waterfall Settings** to use a fixed scale.
+
 ## Radios and loggers
 
+- **Airspy SpyServer** — Select **SpyServer** on the **Radio** tab and enter
+  the server host and port (default `5555`). Leave the center frequency blank
+  to use the server's current I/Q center. Morse Skimmer selects an available
+  stream rate up to 384 kHz. **Tune** and **QSY** use the server's tuning range.
 - **ExpertSDR / SunSDR2** — Enable TCI in ExpertSDR and start RX1 or RX2.
   Choose **TCI AF** or **TCI IQ** on the **Radio** tab and select the same
   receiver. The default TCI endpoint is `127.0.0.1:40001`.

@@ -2,6 +2,7 @@
 #pragma once
 
 #include "desktop_audio.h"
+#include "spy_server.h"
 #include "tci.h"
 
 #include <fftw3.h>
@@ -17,7 +18,7 @@
 #include <vector>
 
 constexpr int decoderCapacity = 32;
-enum class ReceiverMode { Audio, SdrIq, SdrConsole, TciAf, TciIq };
+enum class ReceiverMode { Audio, SdrIq, SdrConsole, TciAf, TciIq, SpyServer };
 
 constexpr bool isAudioMode(ReceiverMode mode) {
     return mode == ReceiverMode::Audio || mode == ReceiverMode::TciAf;
@@ -25,6 +26,10 @@ constexpr bool isAudioMode(ReceiverMode mode) {
 
 constexpr bool isTciMode(ReceiverMode mode) {
     return mode == ReceiverMode::TciAf || mode == ReceiverMode::TciIq;
+}
+
+constexpr bool isServerTuned(ReceiverMode mode) {
+    return isTciMode(mode) || mode == ReceiverMode::SpyServer;
 }
 
 constexpr bool isLocalMode(ReceiverMode mode) {
@@ -43,6 +48,7 @@ inline bool supportsSampleRate(ReceiverMode mode, long rate) {
         return std::find(tciAfSampleRates.begin(), tciAfSampleRates.end(), rate) != tciAfSampleRates.end();
     if (mode == ReceiverMode::TciIq)
         return std::find(tciIqSampleRates.begin(), tciIqSampleRates.end(), rate) != tciIqSampleRates.end();
+    if (mode == ReceiverMode::SpyServer) return rate >= 8000 && rate <= maxSpyServerSampleRate;
     return std::find(audioSampleRates.begin(), audioSampleRates.end(), rate) != audioSampleRates.end();
 }
 
@@ -132,6 +138,7 @@ public:
                AudioSource source = AudioSource::Recording, const std::wstring& playbackId = {},
                int sampleRate = defaultAudioSampleRate, std::unique_ptr<DesktopAudioCapture> stream = {});
     TciCapture* tci() const { return dynamic_cast<TciCapture*>(playback_.get()); }
+    SpyServerCapture* spyServer() const { return dynamic_cast<SpyServerCapture*>(playback_.get()); }
     CaptureSpectrum spectrumInfo() { return playback_ ? playback_->spectrumInfo() : CaptureSpectrum{}; }
     ReceiverBand band() const { return receiverBand(mode_, sampleRate_); }
     void updateCaptureSpectrum(CaptureSpectrum info);
@@ -150,6 +157,7 @@ public:
     const Spectrum& spectrum() const { return spectrum_; }
     const std::vector<Spectrum>& spectrumFrames() const { return frames_; }
     void setWaterfallRange(WaterfallRange range);
+    void setWaterfallAutoLevel(bool enabled);
     WaterfallBins waterfallBins() const { return waterfallBins_; }
     const std::vector<std::uint8_t>& waterfallFrames() const { return waterfallFrames_; }
 
@@ -170,6 +178,8 @@ private:
     std::vector<float> fftInput_, fftOutput_, window_;
     Spectrum spectrum_{};
     std::optional<WaterfallRange> waterfallRange_;
+    std::optional<float> waterfallFloorDb_;
+    bool waterfallAutoLevel_ = true;
     WaterfallBins captureBins_, waterfallBins_;
     std::vector<std::uint8_t> waterfallFrames_;
     InputLevel inputLevel_;

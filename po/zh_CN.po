@@ -445,6 +445,12 @@ msgstr "对比度"
 msgid "Gamma"
 msgstr "伽马值"
 
+msgid "Auto level"
+msgstr "自动电平"
+
+msgid "Adjust waterfall colors to the changing noise floor."
+msgstr "根据噪声底的变化调整瀑布图颜色。"
+
 msgid "Adjust the overall brightness of waterfall signals."
 msgstr "调整瀑布图信号的整体亮度。"
 
@@ -596,6 +602,27 @@ msgstr "将中心频率留空以跟随电台的 CAT 拨盘频率。"
 
 msgid "TCI host"
 msgstr "TCI 主机"
+
+msgid "SpyServer host"
+msgstr "SpyServer 主机"
+
+msgid "SpyServer port"
+msgstr "SpyServer 端口"
+
+msgid "SpyServer center frequency (Hz)"
+msgstr "SpyServer 中心频率（Hz）"
+
+msgid "Use the server's current frequency"
+msgstr "使用服务器当前频率"
+
+msgid "Connecting to SpyServer…"
+msgstr "正在连接 SpyServer…"
+
+msgid "SpyServer receiver"
+msgstr "SpyServer 接收机"
+
+msgid "SpyServer tunes the I/Q center directly."
+msgstr "SpyServer 直接调节 I/Q 中心频率。"
 
 msgid "TCI port"
 msgstr "TCI 端口"

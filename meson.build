@@ -48,6 +48,7 @@ audio = dependency('portaudio-2.0', static: windows)
 sources = files('src/wx_main.cpp', 'src/cairo_display.cpp', 'src/gl_waterfall.cpp',
                 'src/settings.cpp', 'src/settings_ui.cpp', 'src/network.cpp', 'src/sdr_console.cpp')
 receiver_sources = files('src/receiver.cpp', 'src/bandmap_labels.cpp', 'src/desktop_audio.cpp', 'src/tci.cpp')
+receiver_sources += files('src/spy_server.cpp')
 boost = dependency('boost', version: '>=1.74')
 deps = [morsedec_dep, cairo, audio, dependency('threads'), boost]
 args = []
@@ -116,6 +117,14 @@ test('bandmap', bandmap_test)
 tci_test = executable('test-tci', 'tests/tci.cpp', link_with: receiver_lib,
                       dependencies: deps, cpp_args: args, link_args: link_args)
 test('tci', tci_test, timeout: 20)
+
+spy_server_test = executable('test-spy-server', 'tests/spy_server.cpp', link_with: receiver_lib,
+                             dependencies: deps, cpp_args: args, link_args: link_args)
+test('spy-server', spy_server_test, timeout: 15)
+
+waterfall_test = executable('test-waterfall', 'tests/waterfall.cpp', link_with: receiver_lib,
+                            dependencies: deps, cpp_args: args, link_args: link_args)
+test('waterfall', waterfall_test)
 
 if windows
   n1mm_test = executable('test-n1mm', 'tests/n1mm.cpp', 'src/radio.cpp',

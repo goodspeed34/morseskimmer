@@ -51,6 +51,7 @@ struct AppSettings {
     int sampleRate = defaultAudioSampleRate;
     RadioSettings radio;
     SdrConsoleSettings sdrConsole;
+    SpyServerSettings spyServer;
     TciSettings tci;
     int pitch = 600;
     int filterBandwidth = 0;

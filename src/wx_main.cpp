@@ -782,12 +782,14 @@ private:
         };
         appearance_ = {slider("Brightness"), slider("Contrast"), slider("Gamma"),
                        config_->ReadBool("/Waterfall/Color", true)};
+        waterfallAutoLevel_ = config_->ReadBool("/Waterfall/AutoLevel", true);
+        receiver_.setWaterfallAutoLevel(waterfallAutoLevel_);
         waterfallHzPerPixel_ = static_cast<int>(std::clamp(
             config_->ReadLong("/Waterfall/HzPerPixel", defaultWaterfallScale), 1L,
             static_cast<long>(maxWaterfallScale)));
     }
 
-    bool capturing() const { return receiver_.running() || connectingTci_; }
+    bool capturing() const { return receiver_.running() || connectingTci_ || connectingSpyServer_; }
 
     void showInputGain() {
         wxDialog dialog(this, wxID_ANY, _("Input Gain"));
@@ -839,6 +841,7 @@ private:
 
     void stop() {
         connectingTci_.reset();
+        connectingSpyServer_.reset();
         receiver_.stop();
         resetTciSpotConnection();
         inputMeter_->update({}, false);
@@ -885,6 +888,7 @@ private:
     void status() {
         updateQsyControls();
         const wxString state = connectingTci_ ? _("Connecting to TCI…") :
+                               connectingSpyServer_ ? _("Connecting to SpyServer…") :
                                receiver_.running() ? (blind_ ? _("Blind mode") : _("Receiving")) : _("Receiver stopped");
         SetStatusText(state, 0);
         SetStatusText(wxString::Format(_("Decoders %zu / %d"), channels_.size(), decoderLimit(settings_.misc)), 1);
@@ -892,6 +896,7 @@ private:
         const bool tciMode = isTciMode(settings_.mode);
         wxString radio = radioName(settings_.radio.backend);
         if (console) radio = "SDRConsole V3";
+        else if (settings_.mode == ReceiverMode::SpyServer) radio = "SpyServer";
         else if (tciMode) radio = settings_.mode == ReceiverMode::TciAf ? _("TCI AF") : _("TCI IQ");
 #ifdef _WIN32
         if (usingN1mm() && !catDial_) radio = n1mmError_.empty() ? _("Waiting for N1MM Radio broadcasts") : n1mmError_;
@@ -1027,7 +1032,7 @@ private:
     ReceiverBand receiverCoverage() const {
         if (receiver_.running()) return receiver_.band();
         const int rate = settings_.mode == ReceiverMode::TciIq ? settings_.tci.iqSampleRate :
-                         settings_.mode == ReceiverMode::SdrConsole ? defaultAudioSampleRate : settings_.sampleRate;
+                         hasStreamSpectrum() ? defaultAudioSampleRate : settings_.sampleRate;
         return receiverBand(settings_.mode, rate);
     }
 
@@ -1133,8 +1138,8 @@ private:
         const int chromeHeight = size.y - GetClientSize().y;
         const int minHeight = chromeHeight + chart_->GetContainingSizer()->CalcMin().y;
         int maxHeight = wxDefaultCoord;
-        const bool bandwidthKnown = settings_.mode != ReceiverMode::SdrConsole ||
-                                    (receiver_.running() && consoleSpectrum_.sampleRate > 0);
+        const bool bandwidthKnown = !hasStreamSpectrum() ||
+                                    (receiver_.running() && captureSpectrum_.sampleRate > 0);
         if (chart_->IsShown() && bandwidthKnown) {
             const int bandwidth = waterfallBand_.high - waterfallBand_.low;
             const int rows = (bandwidth + waterfallHzPerPixel_ - 1) / waterfallHzPerPixel_ + 1;
@@ -1379,7 +1384,7 @@ private:
 
     bool updateVfoTarget() {
         if (!followVfo_) return false;
-        const auto dial = receiver_.running() && (isTciMode(settings_.mode) || !dialReadFailed_)
+        const auto dial = receiver_.running() && (isServerTuned(settings_.mode) || !dialReadFailed_)
                         ? dialFrequency() : 0;
         const auto previous = frequencyPin_ ? frequencyPin_->rfHz : 0;
         if (dial == previous) return false;
@@ -1778,6 +1783,7 @@ private:
     }
 
     std::int64_t dialFrequency() const {
+        if (settings_.mode == ReceiverMode::SpyServer) return rfOrigin();
         if (isTciMode(settings_.mode)) {
             const auto* tci = receiver_.tci();
             return tci ? tci->dialFrequency() : 0;
@@ -1786,8 +1792,7 @@ private:
     }
 
     std::int64_t rfOrigin() const {
-        if (settings_.mode == ReceiverMode::SdrConsole)
-            return receiver_.running() ? consoleSpectrum_.centerHz : 0;
+        if (hasStreamSpectrum()) return receiver_.running() ? captureSpectrum_.centerHz : 0;
         if (settings_.mode == ReceiverMode::TciIq)
             return receiver_.running() ? streamCenterHz_ : 0;
         if (settings_.mode == ReceiverMode::TciAf) {
@@ -1806,8 +1811,12 @@ private:
     }
 
     Receiver::DecodeRange decoderRange() const {
-        if (settings_.mode == ReceiverMode::SdrConsole && !consoleSpectrum_.sampleRate) return {};
+        if (hasStreamSpectrum() && !captureSpectrum_.sampleRate) return {};
         return cwDecodeRange(filterBand(settings_, receiverCoverage()), rfOrigin(), rfDirection(), settings_.misc);
+    }
+
+    bool hasStreamSpectrum() const {
+        return settings_.mode == ReceiverMode::SdrConsole || settings_.mode == ReceiverMode::SpyServer;
     }
 
     Receiver::Spectrum filteredSpectrum(Receiver::Spectrum spectrum) const {
@@ -1867,6 +1876,11 @@ private:
             bool audioChanged = next.mode != previous.mode;
             if (isTciMode(next.mode)) {
                 audioChanged |= tciOptions(next) != tciOptions(previous);
+            } else if (next.mode == ReceiverMode::SpyServer) {
+                const auto& before = previous.spyServer;
+                const auto& after = next.spyServer;
+                audioChanged |= std::tie(before.host, before.port, before.centerHz) !=
+                                std::tie(after.host, after.port, after.centerHz);
             } else if (next.mode == ReceiverMode::SdrConsole) {
                 audioChanged |= consoleOptions(next.sdrConsole) != consoleOptions(previous.sdrConsole);
             } else {
@@ -1877,7 +1891,7 @@ private:
                 return std::tie(radio.backend, radio.host, radio.port, radio.rig, radio.n1mmPort, radio.n1mmRadio);
             };
             if (radioOptions(previous.radio) != radioOptions(next.radio) ||
-                isTciMode(next.mode) != isTciMode(previous.mode)) {
+                isServerTuned(next.mode) != isServerTuned(previous.mode)) {
                 catDial_ = 0;
                 dialReadFailed_ = false;
                 ++radioGeneration_;
@@ -1958,6 +1972,10 @@ private:
         auto* brightness = slider("Brightness", original.brightness);
         auto* contrast = slider("Contrast", original.contrast);
         auto* gamma = slider("Gamma", original.gamma);
+        auto* autoLevel = new wxCheckBox(&dialog, wxID_ANY, _("Auto level"));
+        autoLevel->SetValue(waterfallAutoLevel_);
+        autoLevel->SetToolTip(_("Adjust waterfall colors to the changing noise floor."));
+        layout->Add(autoLevel, 0, wxALL, 10);
         auto* palette = new wxCheckBox(&dialog, wxID_ANY, _("Color palette"));
         palette->SetValue(original.color);
         palette->SetToolTip(_("Show stronger signals in green and yellow. Clear this to use the cyan palette."));
@@ -1991,6 +2009,13 @@ private:
         config_->Write("/Waterfall/Contrast", static_cast<long>(appearance_.contrast));
         config_->Write("/Waterfall/Gamma", static_cast<long>(appearance_.gamma));
         config_->Write("/Waterfall/Color", appearance_.color);
+        if (waterfallAutoLevel_ != autoLevel->GetValue()) {
+            waterfallAutoLevel_ = autoLevel->GetValue();
+            receiver_.setWaterfallAutoLevel(waterfallAutoLevel_);
+            display_.clear();
+            chart_->refreshHistory();
+        }
+        config_->Write("/Waterfall/AutoLevel", waterfallAutoLevel_);
         waterfallHzPerPixel_ = scale->GetValue();
         config_->Write("/Waterfall/HzPerPixel", static_cast<long>(waterfallHzPerPixel_));
         if (!config_->Flush()) throw std::runtime_error("Could not save waterfall settings.");
@@ -2015,8 +2040,14 @@ private:
             message_.clear();
             return;
         }
+        if (settings_.mode == ReceiverMode::SpyServer) {
+            captureSpectrum_ = {};
+            connectingSpyServer_ = std::make_unique<SpyServerCapture>(settings_.spyServer);
+            message_.clear();
+            return;
+        }
         if (settings_.mode == ReceiverMode::SdrConsole) {
-            consoleSpectrum_ = {};
+            captureSpectrum_ = {};
             auto stream = openSdrConsole(settings_.sdrConsole);
             receiver_.start(-1, settings_.mode, {}, decoderLimit(settings_.misc),
                             AudioSource::Recording, {}, defaultAudioSampleRate, std::move(stream));
@@ -2042,7 +2073,7 @@ private:
 
 #ifdef _WIN32
     bool usingN1mm() const {
-        return !isTciMode(settings_.mode) && settings_.radio.backend == RadioBackend::N1mm;
+        return !isServerTuned(settings_.mode) && settings_.radio.backend == RadioBackend::N1mm;
     }
 
     void readN1mmDial(std::chrono::steady_clock::time_point now) {
@@ -2066,6 +2097,10 @@ private:
 #endif
 
     void request(std::int64_t hz, bool automatic = false, bool remote = false) {
+        if (settings_.mode == ReceiverMode::SpyServer) {
+            if (auto* spy = receiver_.spyServer(); spy && hz) spy->requestFrequency(hz);
+            return;
+        }
         if (isTciMode(settings_.mode)) {
             if (auto* tci = receiver_.tci()) tci->requestFrequency(hz);
             return;
@@ -2112,6 +2147,10 @@ private:
 
     bool canQsy(std::int64_t hz) const {
         if (hz < 1 || hz > 100000000000LL || settingsOpen_) return false;
+        if (settings_.mode == ReceiverMode::SpyServer) {
+            const auto* spy = receiver_.spyServer();
+            return spy && spy->canTune(hz);
+        }
         return isTciMode(settings_.mode) ? receiver_.tci() != nullptr :
             settings_.radio.backend != RadioBackend::None && !radioReadOnly(settings_.radio.backend) &&
                 (!pending_.valid() || automaticRead_) && !queuedQsy_;
@@ -2124,11 +2163,11 @@ private:
 
     void qsy(std::int64_t hz, wxWindow* parent) {
         if (!canQsy(hz)) return;
-        if (!isTciMode(settings_.mode) && settings_.radio.backend == RadioBackend::OmniRig &&
+        if (!isServerTuned(settings_.mode) && settings_.radio.backend == RadioBackend::OmniRig &&
             wxMessageBox(_("OmniRig will tune in simplex mode. Continue?"), _("Tune with OmniRig"),
                          wxYES_NO | wxNO_DEFAULT | messageIcon(wxICON_QUESTION), parent) != wxYES) return;
         if (!canQsy(hz)) return;
-        if (pending_.valid() && automaticRead_ && !isTciMode(settings_.mode)) {
+        if (pending_.valid() && automaticRead_ && !isServerTuned(settings_.mode)) {
             queuedQsy_ = std::pair{radioGeneration_, hz};
             updateQsyControls();
             return;
@@ -2176,8 +2215,10 @@ private:
             if (name == "SKIMMER/QSY") {
                 const auto hz = frequency(1000);
                 if (!atEnd()) return "Usage: SKIMMER/QSY <kHz>";
-                if (isTciMode(settings_.mode)) {
-                    if (!receiver_.tci()) return "Start the TCI receiver before tuning.";
+                if (isServerTuned(settings_.mode)) {
+                    if (isTciMode(settings_.mode) && !receiver_.tci()) return "Start the TCI receiver before tuning.";
+                    if (settings_.mode == ReceiverMode::SpyServer && !receiver_.spyServer())
+                        return "Start the SpyServer receiver before tuning.";
                     request(hz, false, true);
                     return {};
                 }
@@ -2316,9 +2357,12 @@ private:
             case Waterfall: waterfallSettings(); break;
             case ReadDial: request(0); break;
             case Tune: {
-                if (isTciMode(settings_.mode) ? !receiver_.tci() : pending_.valid()) break;
-                if (!isTciMode(settings_.mode) && radioReadOnly(settings_.radio.backend)) break;
-                if (!isTciMode(settings_.mode) && settings_.radio.backend == RadioBackend::None) { setup(); break; }
+                if (isServerTuned(settings_.mode)) {
+                    if (!receiver_.tci() && !receiver_.spyServer()) break;
+                } else {
+                    if (pending_.valid() || radioReadOnly(settings_.radio.backend)) break;
+                    if (settings_.radio.backend == RadioBackend::None) { setup(); break; }
+                }
                 const auto dial = dialFrequency();
                 wxTextEntryDialog dialog(this, _("Dial frequency (Hz)"), _("Tune Receiver"),
                                          dial ? wxString::Format("%lld", static_cast<long long>(dial)) : wxString{});
@@ -2337,6 +2381,8 @@ private:
                 wxLongLong_t hz;
                 if (!dialog.GetValue().ToLongLong(&hz) || hz < 1 || hz > 100000000000LL)
                     throw std::runtime_error("Enter a positive frequency in hertz, up to 100 GHz.");
+                if (auto* spy = receiver_.spyServer(); spy && !spy->canTune(hz))
+                    throw std::runtime_error("The frequency is outside the tuning range allowed by SpyServer.");
                 qsy(hz, this);
                 break;
             }
@@ -2376,11 +2422,23 @@ private:
 #ifdef _WIN32
             if (usingN1mm() && !settingsOpen_ && now >= nextN1mmRead_) readN1mmDial(now);
 #endif
-            if (settings_.mode == ReceiverMode::SdrConsole && receiver_.running()) {
+            if (auto* spy = receiver_.spyServer()) spy->service();
+            if (connectingSpyServer_) {
+                connectingSpyServer_->service();
+                if (connectingSpyServer_->ready()) {
+                    captureSpectrum_ = connectingSpyServer_->spectrumInfo();
+                    receiver_.start(-1, settings_.mode, {}, decoderLimit(settings_.misc), AudioSource::Recording, {},
+                                    captureSpectrum_.sampleRate, std::move(connectingSpyServer_));
+                    applyDecodeRange();
+                    display_.clear();
+                    status();
+                }
+            }
+            if (hasStreamSpectrum() && receiver_.running()) {
                 const auto info = receiver_.spectrumInfo();
-                if (info != consoleSpectrum_) {
+                if (info != captureSpectrum_) {
                     const auto previousOrigin = rfOrigin();
-                    consoleSpectrum_ = info;
+                    captureSpectrum_ = info;
                     receiver_.updateCaptureSpectrum(info);
                     applyDecodeRange(previousOrigin);
                     chart_->refreshOverlay();
@@ -2436,7 +2494,9 @@ private:
             stop();
             updateChannels({});
             status();
-            wxMessageBox(exceptionMessage(error), isTciMode(settings_.mode) ? _("TCI receiver") : _("Audio input"),
+            const auto title = settings_.mode == ReceiverMode::SpyServer ? _("SpyServer receiver") :
+                               isTciMode(settings_.mode) ? _("TCI receiver") : _("Audio input");
+            wxMessageBox(exceptionMessage(error), title,
                          wxOK | messageIcon(wxICON_WARNING), this);
         }
         if (pending_.valid() && pending_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
@@ -2467,11 +2527,11 @@ private:
         if (queuedQsy_ && !pending_.valid() && !settingsOpen_) {
             const auto [generation, hz] = *queuedQsy_;
             queuedQsy_.reset();
-            if (generation == radioGeneration_ && !isTciMode(settings_.mode) && canQsy(hz))
+            if (generation == radioGeneration_ && !isServerTuned(settings_.mode) && canQsy(hz))
                 sendQsy(hz, this);
             updateQsyControls();
         }
-        const bool autoReadDial = (followVfo_ && !isTciMode(settings_.mode)) ||
+        const bool autoReadDial = (followVfo_ && !isServerTuned(settings_.mode)) ||
             (settings_.mode == ReceiverMode::SdrIq && settings_.centerHz == 0) ||
             (settings_.mode == ReceiverMode::Audio &&
              (network_.listening() || settings_.network.spectrum || settings_.misc.cwOnly ||
@@ -2493,12 +2553,14 @@ private:
 
     Receiver receiver_;
     std::unique_ptr<TciCapture> connectingTci_;
+    std::unique_ptr<SpyServerCapture> connectingSpyServer_;
     SignalDisplay display_;
     AppSettings settings_;
     SkimmerNetwork network_;
     CallsDatabase masterCalls_;
     std::map<std::string, std::pair<std::int64_t, unsigned>> loggerStatuses_;
     WaterfallSettings appearance_;
+    bool waterfallAutoLevel_ = true;
     int waterfallHzPerPixel_ = defaultWaterfallScale;
     bool heightLimitPending_ = false;
     wxString dataDir_, message_, tciSpotError_;
@@ -2557,7 +2619,7 @@ private:
     std::optional<std::pair<unsigned, std::int64_t>> queuedQsy_;
     std::int64_t catDial_ = 0;
     std::int64_t streamCenterHz_ = 0, tciDial_ = 0;
-    CaptureSpectrum consoleSpectrum_;
+    CaptureSpectrum captureSpectrum_;
     std::uint64_t tciRevision_ = 0;
     unsigned pendingRadioGeneration_ = 0, radioGeneration_ = 0;
     bool settingsOpen_ = false, automaticRead_ = false, quietRadioRequest_ = false, dialReadFailed_ = false;

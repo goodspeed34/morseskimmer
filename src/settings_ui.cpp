@@ -276,6 +276,7 @@ AppSettings readAppSettings(const wxConfigBase& c) {
     if (mode == static_cast<long>(ReceiverMode::SdrConsole)) s.mode = ReceiverMode::SdrConsole;
     if (mode == static_cast<long>(ReceiverMode::TciAf)) s.mode = ReceiverMode::TciAf;
     if (mode == static_cast<long>(ReceiverMode::TciIq)) s.mode = ReceiverMode::TciIq;
+    if (mode == static_cast<long>(ReceiverMode::SpyServer)) s.mode = ReceiverMode::SpyServer;
     s.inputName = c.Read("/Receiver/InputName", "").ToStdWstring();
     const auto legacySource = c.ReadBool("/Receiver/DesktopAudio", false) ? AudioSource::Desktop : AudioSource::Recording;
     const auto source = c.ReadLong("/Receiver/AudioSource", static_cast<long>(legacySource));
@@ -284,7 +285,7 @@ AppSettings readAppSettings(const wxConfigBase& c) {
     s.playbackId = c.Read("/Receiver/PlaybackId", "").ToStdWstring();
     s.playbackApplication = c.Read("/Receiver/PlaybackApplication", "").ToStdWstring();
     const auto sampleRate = c.ReadLong("/Receiver/SampleRate", defaultAudioSampleRate);
-    const auto deviceMode = isTciMode(s.mode) ? ReceiverMode::Audio : s.mode;
+    const auto deviceMode = isLocalMode(s.mode) ? s.mode : ReceiverMode::Audio;
     if (supportsSampleRate(deviceMode, sampleRate)) s.sampleRate = static_cast<int>(sampleRate);
     const auto backend = c.ReadLong("/Radio/Backend", 0);
 #ifdef _WIN32
@@ -303,6 +304,12 @@ AppSettings readAppSettings(const wxConfigBase& c) {
     s.sdrConsole.port = integer("/SdrConsole/Port", s.sdrConsole.port, 1, 65535);
     s.sdrConsole.listener = integer("/SdrConsole/Listener", s.sdrConsole.listener, 1, 65535);
     s.sdrConsole.dllPath = c.Read("/SdrConsole/DllPath", "").ToStdWstring();
+    s.spyServer.host = string("/SpyServer/Host", s.spyServer.host);
+    s.spyServer.port = integer("/SpyServer/Port", s.spyServer.port, 1, 65535);
+    wxLongLong_t spyCenter = 0;
+    if (c.Read("/SpyServer/CenterHz", "0").ToLongLong(&spyCenter) &&
+        spyCenter > 0 && spyCenter <= maxSpyServerFrequency)
+        s.spyServer.centerHz = static_cast<std::uint32_t>(spyCenter);
     s.tci.host = string("/TCI/Host", s.tci.host);
     s.tci.port = integer("/TCI/Port", s.tci.port, 1, 65535);
     s.tci.receiver = integer("/TCI/Receiver", s.tci.receiver, 0, 1);
@@ -380,6 +387,9 @@ void writeAppSettings(wxConfigBase& c, const AppSettings& s) {
     c.Write("/SdrConsole/Port", static_cast<long>(s.sdrConsole.port));
     c.Write("/SdrConsole/Listener", static_cast<long>(s.sdrConsole.listener));
     c.Write("/SdrConsole/DllPath", wxString(s.sdrConsole.dllPath));
+    string("/SpyServer/Host", s.spyServer.host);
+    c.Write("/SpyServer/Port", static_cast<long>(s.spyServer.port));
+    c.Write("/SpyServer/CenterHz", wxString::Format("%u", static_cast<unsigned>(s.spyServer.centerHz)));
     c.Write("/TCI/Host", wxString::FromUTF8(s.tci.host));
     c.Write("/TCI/Port", static_cast<long>(s.tci.port));
     c.Write("/TCI/Receiver", static_cast<long>(s.tci.receiver));
@@ -445,9 +455,9 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
 
     Page radio(*book, "Radio");
     radio.section("Receiver");
-    wxArrayString modes{"3 kHz radio", "SDR I/Q (IF)", "TCI AF (SunSDR2 AF)", "TCI IQ (SunSDR2 IQ)"};
+    wxArrayString modes{"3 kHz radio", "SDR I/Q (IF)", "TCI AF (SunSDR2 AF)", "TCI IQ (SunSDR2 IQ)", "SpyServer"};
     constexpr std::array receiverModes{ReceiverMode::Audio, ReceiverMode::SdrIq, ReceiverMode::TciAf,
-                                       ReceiverMode::TciIq, ReceiverMode::SdrConsole};
+                                       ReceiverMode::TciIq, ReceiverMode::SpyServer, ReceiverMode::SdrConsole};
 #ifdef _WIN32
     constexpr bool sdrConsole = true;
     modes.Add("SDRConsole V3");
@@ -475,6 +485,11 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
     };
     auto* tciAfRate = rateChoice(tciAfSampleRates, s.tci.afSampleRate);
     auto* tciIqRate = rateChoice(tciIqSampleRates, s.tci.iqSampleRate);
+    auto* spyHost = radio.text("SpyServer host", wxString::FromUTF8(s.spyServer.host), 255);
+    auto* spyPort = radio.number("SpyServer port", s.spyServer.port, 1, 65535);
+    auto* spyCenter = radio.text("SpyServer center frequency (Hz)", s.spyServer.centerHz
+        ? wxString::Format("%u", static_cast<unsigned>(s.spyServer.centerHz)) : wxString{}, 10);
+    spyCenter->SetHint(_("Use the server's current frequency"));
     wxTextCtrl* consoleHost = nullptr;
     wxSpinCtrl* consolePort = nullptr;
     wxSpinCtrl* consoleListener = nullptr;
@@ -654,9 +669,10 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
     };
     auto* consoleCatHint = sdrConsole ? cat.hint("CAT controls the dial. Data Repeater supplies the I/Q center frequency.") : nullptr;
     auto* tciCatHint = cat.hint("TCI controls VFO A. TCI I/Q uses the DDS frequency as its center.");
+    auto* spyCatHint = cat.hint("SpyServer tunes the I/Q center directly.");
     const auto showCatBackend = [&] {
         const auto choice = static_cast<RadioBackend>(backend->GetSelection());
-        const bool catEnabled = !isTciMode(currentMode());
+        const bool catEnabled = !isServerTuned(currentMode());
         const bool networked = catEnabled && (choice == RadioBackend::Rigctld || choice == RadioBackend::Flrig);
         const bool n1mm = catEnabled && choice == RadioBackend::N1mm;
         cat.showRow(backend, catEnabled);
@@ -670,6 +686,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
         if (n1mmHint) n1mmHint->Show(n1mm);
         if (consoleCatHint) consoleCatHint->Show(currentMode() == ReceiverMode::SdrConsole);
         tciCatHint->Show(isTciMode(currentMode()));
+        spyCatHint->Show(currentMode() == ReceiverMode::SpyServer);
         cat.window->Layout();
     };
     backend->Bind(wxEVT_CHOICE, [&](wxCommandEvent&) {
@@ -705,6 +722,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
     const auto showReceiverMode = [&] {
         const auto selected = currentMode();
         const bool console = selected == ReceiverMode::SdrConsole;
+        const bool spy = selected == ReceiverMode::SpyServer;
         radio.showRow(pitch, isAudioMode(selected));
         radio.showRow(bandwidth, isAudioMode(selected));
         radio.showRow(sideband, isAudioMode(selected));
@@ -715,6 +733,9 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
         radio.showRow(tciReceiver, isTciMode(selected));
         radio.showRow(tciAfRate, selected == ReceiverMode::TciAf);
         radio.showRow(tciIqRate, selected == ReceiverMode::TciIq);
+        radio.showRow(spyHost, spy);
+        radio.showRow(spyPort, spy);
+        radio.showRow(spyCenter, spy);
         radio.showRow(consolePathRow, console);
         radio.showRow(consoleHost, console);
         radio.showRow(consolePort, console);
@@ -934,6 +955,18 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
                 book->SetSelection(0);
                 throw std::runtime_error("Enter the ExpertSDR TCI server host.");
             }
+            if (next.mode == ReceiverMode::SpyServer) {
+                next.spyServer.host = utf8(spyHost->GetValue().Trim().Trim(false));
+                next.spyServer.port = static_cast<unsigned short>(spyPort->GetValue());
+                wxLongLong_t frequency = 0;
+                const auto value = spyCenter->GetValue().Trim().Trim(false);
+                if (next.spyServer.host.empty() || (!value.empty() &&
+                    (!value.ToLongLong(&frequency) || frequency < 1 || frequency > maxSpyServerFrequency))) {
+                    book->SetSelection(0);
+                    throw std::runtime_error("Enter the SpyServer host and an optional center frequency in hertz.");
+                }
+                next.spyServer.centerHz = static_cast<std::uint32_t>(frequency);
+            }
             const bool console = next.mode == ReceiverMode::SdrConsole;
             if (consoleHost) {
                 next.sdrConsole.host = consoleHost->GetValue().Trim().Trim(false).ToStdWstring();
@@ -967,7 +1000,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
             }
             next.centerHz = frequency;
             next.radio = readCatSettings();
-            if (!isTciMode(next.mode) &&
+            if (!isServerTuned(next.mode) &&
                 (next.radio.backend == RadioBackend::Rigctld || next.radio.backend == RadioBackend::Flrig) &&
                 next.radio.host.empty()) {
                 book->SetSelection(2);
