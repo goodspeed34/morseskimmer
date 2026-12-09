@@ -17,6 +17,7 @@
 #include <wx/intl.h>
 #include <wx/listctrl.h>
 #include <wx/notebook.h>
+#include <wx/popupwin.h>
 #include <wx/rawbmp.h>
 #include <wx/spinctrl.h>
 #include <wx/stdpaths.h>
@@ -55,6 +56,12 @@ constexpr int maxWaterfallScale = 10000;
 constexpr int waterfallTopInset = 2;
 constexpr int waterfallBottomInset = 8;
 constexpr int mainWindowMinWidth = 620;
+constexpr int transcriptFontMinPt = 9;
+constexpr int transcriptFontMaxPt = 24;
+constexpr int transcriptFontDefaultPt = 11;
+constexpr int transcriptFontSmallPt = 11;
+constexpr int transcriptFontMediumPt = 14;
+constexpr int transcriptFontLargePt = 18;
 constexpr int transcriptPinToleranceHz = 50;
 constexpr int callsignMatchToleranceHz = 50;
 
@@ -542,6 +549,96 @@ private:
     bool clipped_ = false;
 };
 
+// Small popup for the transcript "Aa" button. A transient popup, not a
+// dialog: it closes on an outside click or Escape, and OnDismiss destroys
+// it (delayed, so it is safe while events are still in flight), so the
+// caller just creates it with new and shows it. Every button goes through
+// the same set-size callback as the old A-/A+ buttons, so sizing, clamping
+// and saving stay in one place.
+class TranscriptFontPopup final : public wxPopupTransientWindow {
+public:
+    TranscriptFontPopup(wxWindow* parent, std::function<int()> size, std::function<void(int)> setSize)
+        : wxPopupTransientWindow(parent, wxBORDER_SIMPLE), size_(std::move(size)),
+          setSize_(std::move(setSize)) {
+        auto* layout = new wxBoxSizer(wxVERTICAL);
+        const int margin = FromDIP(10);
+        layout->Add(new wxStaticText(this, wxID_ANY, _("Text Size")), 0, wxLEFT | wxRIGHT | wxTOP, margin);
+
+        auto* sizeRow = new wxBoxSizer(wxHORIZONTAL);
+        smallerButton_ = new wxButton(this, wxID_ANY, _("-"));
+        // Keep - / + narrow: macOS gives buttons a wide default size, and
+        // a wide popup runs off the right edge of the window.
+        smallerButton_->SetMinSize(wxSize(FromDIP(28), wxDefaultCoord));
+        smallerButton_->SetToolTip(_("Make the decoded text smaller."));
+        smallerButton_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { change(size_() - 1); });
+        sizeRow->Add(smallerButton_, 0, wxRIGHT, FromDIP(6));
+        sizeLabel_ = new wxStaticText(this, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
+                                      wxALIGN_CENTRE_HORIZONTAL);
+        sizeRow->Add(sizeLabel_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
+        largerButton_ = new wxButton(this, wxID_ANY, _("+"));
+        largerButton_->SetMinSize(wxSize(FromDIP(28), wxDefaultCoord));
+        largerButton_->SetToolTip(_("Make the decoded text larger."));
+        largerButton_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { change(size_() + 1); });
+        sizeRow->Add(largerButton_, 0, wxRIGHT, FromDIP(6));
+        auto* resetButton = new wxButton(this, wxID_ANY, _("Reset"));
+        resetButton->SetToolTip(_("Back to the default text size."));
+        resetButton->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { change(transcriptFontDefaultPt); });
+        sizeRow->Add(resetButton, 0);
+        layout->Add(sizeRow, 0, wxLEFT | wxRIGHT | wxTOP, margin);
+
+        auto* presetRow = new wxBoxSizer(wxHORIZONTAL);
+        smallButton_ = new wxButton(this, wxID_ANY, _("Small"));
+        smallButton_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { change(transcriptFontSmallPt); });
+        presetRow->Add(smallButton_, 0, wxRIGHT, FromDIP(6));
+        mediumButton_ = new wxButton(this, wxID_ANY, _("Medium"));
+        mediumButton_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { change(transcriptFontMediumPt); });
+        presetRow->Add(mediumButton_, 0, wxRIGHT, FromDIP(6));
+        largeButton_ = new wxButton(this, wxID_ANY, _("Large"));
+        largeButton_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { change(transcriptFontLargePt); });
+        presetRow->Add(largeButton_, 0);
+        layout->Add(presetRow, 0, wxALL, margin);
+
+        SetSizer(layout);
+        layout->Fit(this);
+        refresh();
+    }
+
+    // Label and buttons after a size change. The preset that matches the
+    // current size is disabled, so it reads as the active one. A size set
+    // with - / + that matches no preset leaves all three enabled.
+    void refresh() {
+        const int current = size_();
+        sizeLabel_->SetLabel(wxString::Format(_("%d pt"), current));
+        smallerButton_->Enable(current > transcriptFontMinPt);
+        largerButton_->Enable(current < transcriptFontMaxPt);
+        smallButton_->Enable(current != transcriptFontSmallPt);
+        mediumButton_->Enable(current != transcriptFontMediumPt);
+        largeButton_->Enable(current != transcriptFontLargePt);
+        Layout();
+    }
+
+protected:
+    // Called when the popup goes away for any reason other than a direct
+    // Dismiss() call (outside click, focus loss, Escape). Destroy it, so
+    // opening the popup again does not leave hidden copies behind.
+    void OnDismiss() override { Destroy(); }
+
+private:
+    void change(int size) {
+        setSize_(size);
+        refresh();
+    }
+
+    std::function<int()> size_;
+    std::function<void(int)> setSize_;
+    wxButton* smallerButton_ = nullptr;
+    wxButton* largerButton_ = nullptr;
+    wxButton* smallButton_ = nullptr;
+    wxButton* mediumButton_ = nullptr;
+    wxButton* largeButton_ = nullptr;
+    wxStaticText* sizeLabel_ = nullptr;
+};
+
 class MainWindow final : public wxFrame {
 public:
     MainWindow() : wxFrame(nullptr, wxID_ANY, "Morse Skimmer", wxDefaultPosition, wxSize(900, 590)), timer_(this) {
@@ -563,6 +660,12 @@ public:
         });
         chart_->SetMinSize(wxSize(wxDefaultCoord, FromDIP(36)));
         chart_->SetToolTip(_("Click the left scroll indicator to jump to a frequency. Right-drag, drag the ruler, or scroll to pan. Click a signal to open its transcript, or Shift-click to pin a frequency."));
+        // Chart 1, transcript 0, as upstream: extra height goes to the
+        // waterfall by proportion, but updateHeightLimit grows the
+        // transcript text minimum height by exactly the amount the
+        // window is taller than a full waterfall, so the sizer gives
+        // that height to the transcript first and the waterfall stays
+        // at its full height. No max size, no proportion flip.
         col->Add(chart_, 1, wxEXPAND);
         chart_->Bind(wxEVT_SIZE, [this](wxSizeEvent& e) {
             updateView(e.GetSize().x, e.GetSize().y);
@@ -614,11 +717,14 @@ public:
         transcriptQsyButton_->SetToolTip(_("Tune the radio to the transcript frequency."));
         transcriptQsyButton_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { qsy(transcriptFrequency(), this); });
         transcriptHeader->Add(transcriptQsyButton_, 0, wxLEFT, 6);
+        transcriptFontMenuButton_ = new wxButton(transcriptPane_, wxID_ANY, wxGetTranslation(wxString::FromUTF8("Aa \xE2\x96\xBE")));
+        transcriptFontMenuButton_->SetToolTip(_("Change the decoded text size."));
+        transcriptFontMenuButton_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { showTranscriptFontPopup(); });
+        transcriptHeader->Add(transcriptFontMenuButton_, 0, wxLEFT, 6);
         transcriptLayout->Add(transcriptHeader, 0, wxEXPAND | wxBOTTOM, 4);
         transcriptText_ = new wxTextCtrl(transcriptPane_, wxID_ANY, {}, wxDefaultPosition, wxDefaultSize,
                                         wxTE_MULTILINE | wxTE_READONLY | wxTE_RICH2);
-        transcriptText_->SetFont(wxFontInfo(11).Family(wxFONTFAMILY_TELETYPE));
-        transcriptText_->SetMinSize(wxSize(wxDefaultCoord, 2 * transcriptText_->GetCharHeight() + FromDIP(8)));
+        applyTranscriptFontSize();
         transcriptText_->SetToolTip(_("Live decoded text for the selected signal. Focus this text to hold a readable snapshot."));
         transcriptText_->Bind(wxEVT_MOUSEWHEEL, [this](wxMouseEvent& e) {
             transcriptText_->SetFocus();
@@ -787,6 +893,59 @@ private:
         waterfallHzPerPixel_ = static_cast<int>(std::clamp(
             config_->ReadLong("/Waterfall/HzPerPixel", defaultWaterfallScale), 1L,
             static_cast<long>(maxWaterfallScale)));
+        transcriptFontSize_ = static_cast<int>(std::clamp(
+            config_->ReadLong("/Transcript/FontSize", transcriptFontDefaultPt),
+            static_cast<long>(transcriptFontMinPt), static_cast<long>(transcriptFontMaxPt)));
+    }
+
+    void applyTranscriptFontSize() {
+        if (!transcriptText_) return;
+        transcriptText_->SetFont(wxFontInfo(transcriptFontSize_).Family(wxFONTFAMILY_TELETYPE));
+        transcriptText_->SetMinSize(wxSize(wxDefaultCoord, 2 * transcriptText_->GetCharHeight() + FromDIP(8)));
+        if (transcriptPane_) transcriptPane_->Layout();
+    }
+
+    // Opens the Aa popup under the Aa button. The popup closes itself on
+    // an outside click or Escape. The Aa button sits at the right edge of
+    // the window, so the popup is right-aligned to it: its right edge lines
+    // up with the button's right edge, instead of its left edge lining up
+    // with the button's left edge and running off the right of the window.
+    // Do not use Position() for this: its second argument is the size of
+    // the button the popup is anchored to, not the popup size, so passing
+    // the popup size there shifted the popup right and down by its own
+    // width and height. Place it by hand with Move() instead, then clamp
+    // it to the screen, flipping above the button if there is no room below.
+    void showTranscriptFontPopup() {
+        if (!transcriptFontMenuButton_) return;
+        auto* popup = new TranscriptFontPopup(
+            this, [this] { return transcriptFontSize_; },
+            [this](int size) { setTranscriptFontSize(size); });
+        const wxSize popupSize = popup->GetSize();
+        const wxPoint buttonPos = transcriptFontMenuButton_->GetScreenPosition();
+        const wxSize buttonSize = transcriptFontMenuButton_->GetSize();
+        wxPoint origin(buttonPos.x + buttonSize.x - popupSize.x,
+                       buttonPos.y + buttonSize.y);
+        const wxRect screen = wxGetClientDisplayRect();
+        if (origin.x < screen.x) origin.x = screen.x;
+        if (origin.x + popupSize.x > screen.GetRight())
+            origin.x = screen.GetRight() - popupSize.x;
+        if (origin.y + popupSize.y > screen.GetBottom())
+            origin.y = buttonPos.y - popupSize.y;
+        popup->Move(origin);
+        popup->Popup();
+    }
+
+    void setTranscriptFontSize(int size) {
+        const int clamped = std::clamp(size, transcriptFontMinPt, transcriptFontMaxPt);
+        if (clamped == transcriptFontSize_) return;
+        transcriptFontSize_ = clamped;
+        applyTranscriptFontSize();
+        config_->Write("/Transcript/FontSize", static_cast<long>(transcriptFontSize_));
+        if (!config_->Flush()) {
+            message_ = _("Could not save transcript font size.");
+            status();
+        }
+        updateHeightLimit(true);
     }
 
     bool capturing() const { return receiver_.running() || connectingTci_ || connectingSpyServer_; }
@@ -1048,10 +1207,12 @@ private:
         waterfallHeading_->Show(showSpectrogram_);
         bandmapHeading_->Show(showBandmap_);
         layout->Show(chart_, showChart);
-        layout->GetItem(transcriptPane_)->SetProportion(showChart ? 0 : 1);
         layout->Show(transcriptPane_, showTranscript_);
-        body->Layout();
+        // Set the proportions first, then lay out once. updateHeightLimit
+        // itself does not lay out, so this is the one layout for a
+        // visibility change.
         updateHeightLimit();
+        body->Layout();
     }
 
     void updateView(int width, int height) {
@@ -1132,27 +1293,50 @@ private:
         if (visible(scope_)) scopeChart_->Refresh(false);
     }
 
-    void updateHeightLimit() {
-        if (IsIconized()) return;
-        const auto size = GetSize();
-        const int chromeHeight = size.y - GetClientSize().y;
-        const int minHeight = chromeHeight + chart_->GetContainingSizer()->CalcMin().y;
-        int maxHeight = wxDefaultCoord;
+    void updateHeightLimit(bool keepWaterfallFull = false) {
+        // Grow the transcript text minimum height by exactly the amount
+        // the window is taller than a full waterfall. The sizer always
+        // gives a minimum height first, so that height goes to the
+        // transcript and the waterfall stays at its full height, with no
+        // max size, no proportion flip and no window size forcing.
+        // Upstream ad6e58a1 changed the bandwidth check to
+        // hasStreamSpectrum() / captureSpectrum_ and the chart minimum
+        // to GetEffectiveMinSize(); this keeps those, but not the
+        // upstream max-height window cap, which would re-cap the window.
+        if (IsIconized() || !chart_ || !transcriptText_) return;
+        if (chart_->GetMaxSize().y != wxDefaultCoord)
+            chart_->SetMaxSize(wxSize(wxDefaultCoord, wxDefaultCoord));
+        lastChartMax_ = wxDefaultCoord;
+        const int baseMin = 2 * transcriptText_->GetCharHeight() + FromDIP(8);
+        if (!chart_->IsShown()) {
+            if (transcriptText_->GetMinSize().y != baseMin) {
+                transcriptText_->SetMinSize(wxSize(wxDefaultCoord, baseMin));
+                chart_->GetParent()->Layout();
+            }
+            return;
+        }
         const bool bandwidthKnown = !hasStreamSpectrum() ||
                                     (receiver_.running() && captureSpectrum_.sampleRate > 0);
-        if (chart_->IsShown() && bandwidthKnown) {
-            const int bandwidth = waterfallBand_.high - waterfallBand_.low;
-            const int rows = (bandwidth + waterfallHzPerPixel_ - 1) / waterfallHzPerPixel_ + 1;
-            const int chartLimit = waterfallTopInset + rows + waterfallBottomInset;
-            const int chartMinimum = chart_->GetEffectiveMinSize().y;
-            maxHeight = minHeight + std::max(0, chartLimit - chartMinimum);
+        if (!bandwidthKnown) return;
+        const int bandwidth = waterfallBand_.high - waterfallBand_.low;
+        const int rows = (bandwidth + waterfallHzPerPixel_ - 1) / waterfallHzPerPixel_ + 1;
+        const int chartLimit = waterfallTopInset + rows + waterfallBottomInset;
+        if (chartLimit < 100 || chartLimit > 1000) return;
+        const int chartMinimum = chart_->GetEffectiveMinSize().y;
+        const int chromeHeight = GetSize().y - GetClientSize().y;
+        const int calcMin = chart_->GetContainingSizer()->CalcMin().y;
+        const int minHeightBase = chromeHeight + calcMin - chart_->GetMinSize().y -
+                                  transcriptText_->GetMinSize().y + chartMinimum + baseMin;
+        const int fullHeight = minHeightBase + std::max(0, chartLimit - chartMinimum);
+        const int excess = std::max(0, GetSize().y - fullHeight);
+        const int newMin = baseMin + excess;
+        if (keepWaterfallFull && chart_->GetSize().y >= chartLimit && GetSize().y < fullHeight) {
+            SetSize(GetSize().x, fullHeight);
+            return;
         }
-        if (GetMaxSize().y != maxHeight || GetMinSize().y != minHeight)
-            SetSizeHints(mainWindowMinWidth, minHeight, wxDefaultCoord, maxHeight);
-        const int height = std::max(minHeight, maxHeight == wxDefaultCoord ? size.y : std::min(size.y, maxHeight));
-        if (height != size.y) {
-            if (IsMaximized()) Maximize(false);
-            SetSize(GetSize().x, height);
+        if (transcriptText_->GetMinSize().y != newMin) {
+            transcriptText_->SetMinSize(wxSize(wxDefaultCoord, newMin));
+            chart_->GetParent()->Layout();
         }
     }
 
@@ -2591,12 +2775,15 @@ private:
     wxToggleButton* followVfoButton_ = nullptr;
     bool followVfo_ = false;
     wxButton* transcriptQsyButton_ = nullptr;
+    wxButton* transcriptFontMenuButton_ = nullptr;
+    int transcriptFontSize_ = transcriptFontDefaultPt;
     wxTextCtrl* transcriptText_ = nullptr;
     bool showBandmap_ = true, showSpectrogram_ = true, showTranscript_ = true;
     bool onTop_ = false, blind_ = false, viewInitialized_ = false, transcriptLive_ = false;
     BandmapLayout plot_;
     std::optional<int> viewedVfoOffset_;
     ReceiverBand waterfallBand_ = receiverBand(ReceiverMode::Audio);
+    int lastChartMax_ = wxDefaultCoord;
     int bandmapMinWidth_ = 155;
     BandmapLabelMode labelMode_ = BandmapLabelMode::VerifiedCalls;
     bool filteringLabels_ = true, showReports_ = false;
