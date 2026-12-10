@@ -4,6 +4,9 @@
 
 MORSESKIMMER ICON "icons/app.ico"
 1 RT_MANIFEST "morseskimmer.manifest"
+#ifdef MS_EMBED_CATALOG
+MORSESKIMMER_ZH_CN MOFILE "morseskimmer.mo"
+#endif
 
 1 VERSIONINFO
 FILEVERSION MS_VERSION_NUM

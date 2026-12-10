@@ -77,7 +77,33 @@ meson test -C build --print-errorlogs
 
 ### Windows
 
-Build in the MSYS2 **MINGW64** shell.
+Use the static x64 MSVC build for Windows development. Open an **x64 Native
+Tools** or **Developer PowerShell** prompt with the Visual Studio C++ tools
+and Windows SDK installed. Put Meson, Ninja, and `pkg-config` (pkgconf) on
+`PATH`, and set `VCPKG_ROOT` to a bootstrapped standalone vcpkg checkout.
+
+```powershell
+& "$env:VCPKG_ROOT/vcpkg.exe" install --classic --triplet=x64-windows-static-release `
+  --overlay-triplets=tools/vcpkg-triplets 'wxwidgets[core,sound]' 'cairo[core,freetype]' 'fftw3[avx2]' portaudio boost-beast:x64-windows
+$sdk = Join-Path $env:VCPKG_ROOT 'installed/x64-windows-static-release'
+$env:CC = 'cl'
+$env:CXX = 'cl'
+$env:BOOST_ROOT = Join-Path $env:VCPKG_ROOT 'installed/x64-windows'
+$env:PKG_CONFIG_PATH = ''
+$env:PKG_CONFIG_LIBDIR = Join-Path $sdk 'lib/pkgconfig'
+meson setup build-windows-msvc --vsenv --buildtype=release -Dprefer_static=true -Db_vscrt=mt "-Dwx_prefix=$sdk"
+meson compile -C build-windows-msvc
+meson test -C build-windows-msvc --print-errorlogs
+./build-windows-msvc/MorseSkimmer.exe
+```
+
+`MorseSkimmer.exe` includes the application libraries and Chinese translation.
+For SDR Console V3, build the optional bridge with the Visual Studio x64 C++
+MFC component and [build-sdr-console-bridge.ps1](tools/build-sdr-console-bridge.ps1).
+
+#### MSYS2 MinGW
+
+For an MSYS2 build, use the **MINGW64** shell.
 
 ```sh
 pacman -S --needed git mingw-w64-x86_64-gcc mingw-w64-x86_64-meson \
@@ -91,9 +117,7 @@ meson test -C build-windows --print-errorlogs
 ./build-windows/MorseSkimmer.exe
 ```
 
-The SDR Console bridge requires Visual Studio with the x64 C++ MFC component.
-Build it with [build-sdr-console-bridge.ps1](tools/build-sdr-console-bridge.ps1).
-The [release packaging script](tools/package-release.ps1) uses NSIS to make the
+The [MinGW release packaging script](tools/package-release.ps1) uses NSIS to make the
 installer and also creates the portable ZIP and SHA-256 checksums.
 
 ## Bugs and patches

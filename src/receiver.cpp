@@ -279,8 +279,8 @@ bool Receiver::poll() {
         blocks = std::min<long>(available / displayHop_, blocks);
     }
     auto* input = sampleBlock_.data();
-    constexpr int minSample = std::numeric_limits<std::int16_t>::min();
-    constexpr int maxSample = std::numeric_limits<std::int16_t>::max();
+    static constexpr int minSample = std::numeric_limits<std::int16_t>::min();
+    static constexpr int maxSample = std::numeric_limits<std::int16_t>::max();
     const bool adjustGain = inputGain_ != 1.0f;
     const auto scale = [this](std::int16_t sample) {
         const float scaled = std::clamp(sample * inputGain_, static_cast<float>(minSample),

@@ -1,8 +1,8 @@
 project('Morse Skimmer', 'c', 'cpp', version: '0.3.0', license: 'GPL-3.0-or-later',
         meson_version: '>=0.63', default_options: ['cpp_std=c++17', 'warning_level=3'])
 
-python = find_program('python3')
-custom_target('morseskimmer-zh_CN-catalog',
+python = import('python').find_installation()
+catalog = custom_target('morseskimmer-zh_CN-catalog',
               input: 'po/zh_CN.po',
               output: 'morseskimmer.mo',
               command: [python, files('tools/compile_po.py'), '@INPUT@', '@OUTPUT@'],
@@ -19,6 +19,12 @@ endif
 
 cpp = meson.get_compiler('cpp')
 windows = host_machine.system() == 'windows'
+msvc = windows and cpp.get_id() == 'msvc'
+mingw = windows and cpp.get_id() == 'gcc'
+msvc_static = msvc and get_option('prefer_static')
+if windows and not (msvc or mingw)
+  error('Windows builds require MSVC or MSYS2 MINGW64 GCC.')
+endif
 decoder = subproject('libmorsedec',
                      default_options: ['tools=disabled', 'parallel=disabled', 'default_library=static'])
 morsedec_dep = decoder.get_variable('morsedec_dep')
@@ -40,11 +46,11 @@ version.set('PROJECT_VERSION_MAJOR', parts[0])
 version.set('PROJECT_VERSION_MINOR', parts[1])
 version.set('PROJECT_VERSION_PATCH', parts[2])
 configure_file(input: 'src/version.h.in', output: 'version.h', configuration: version)
-cairo = dependency('cairo', static: windows)
-if windows
+cairo = dependency('cairo', static: mingw or msvc_static)
+if mingw
   cairo = declare_dependency(dependencies: [cairo, cpp.find_library('iconv', static: true)])
 endif
-audio = dependency('portaudio-2.0', static: windows)
+audio = dependency('portaudio-2.0', static: mingw or msvc_static)
 sources = files('src/wx_main.cpp', 'src/cairo_display.cpp', 'src/gl_waterfall.cpp',
                 'src/settings.cpp', 'src/settings_ui.cpp', 'src/network.cpp', 'src/sdr_console.cpp')
 receiver_sources = files('src/receiver.cpp', 'src/bandmap_labels.cpp', 'src/desktop_audio.cpp', 'src/tci.cpp')
@@ -56,37 +62,72 @@ link_args = []
 subsystem = 'console'
 
 if windows
-  if cpp.get_id() != 'gcc'
-    error('The single-executable Windows build uses the MSYS2 MINGW64 GCC toolchain.')
-  endif
   wx_prefix = get_option('wx_prefix')
   if wx_prefix == ''
-    error('Set -Dwx_prefix to the MINGW64 prefix containing the static wxWidgets 3.2 SDK.')
+    error('Set -Dwx_prefix to the prefix containing wxWidgets for the selected Windows compiler.')
   endif
   wx_libdir = wx_prefix / 'lib'
-  wx_inc = ['-isystem', wx_prefix / 'include' / 'wx-3.2',
-            '-isystem', wx_libdir / 'wx' / 'include' / 'msw-unicode-static-3.2']
+  if msvc
+    wx_inc = ['-I' + (wx_prefix / 'include')]
+    wx_major = cpp.get_define('wxMAJOR_VERSION', prefix: '#include <wx/version.h>', args: wx_inc)
+    wx_minor = cpp.get_define('wxMINOR_VERSION', prefix: '#include <wx/version.h>', args: wx_inc)
+    wx_version = wx_major + wx_minor
+    wx_names = ['wxmsw' + wx_version + 'u_gl', 'wxmsw' + wx_version + 'u_core',
+                'wxbase' + wx_version + 'u_net', 'wxbase' + wx_version + 'u_xml',
+                'wxbase' + wx_version + 'u']
+    if msvc_static
+      wx_names += ['libexpatMT', 'libzs', 'lzma', 'jpeg', 'libpng16', 'tiff',
+                   'libwebp', 'libwebpdemux', 'libwebpdecoder', 'libwebpmux', 'libsharpyuv',
+                   'nanosvg', 'nanosvgrast', 'pcre2-16']
+      deps += declare_dependency(link_args: ['glu32.lib'])
+    else
+      wx_inc += ['-DWXUSINGDLL']
+    endif
+  else
+    wx_inc = ['-isystem', wx_prefix / 'include' / 'wx-3.2',
+              '-isystem', wx_libdir / 'wx' / 'include' / 'msw-unicode-static-3.2']
+    wx_names = ['wx_mswu_gl-3.2', 'wx_mswu_core-3.2', 'wx_baseu_net-3.2', 'wx_baseu_xml-3.2', 'wx_baseu-3.2',
+                'wxregexu-3.2', 'wxexpat-3.2', 'wxjpeg-3.2', 'wxpng-3.2', 'wxtiff-3.2', 'wxzlib-3.2']
+  endif
   wx_libraries = []
-  foreach library : ['wx_mswu_gl-3.2', 'wx_mswu_core-3.2', 'wx_baseu_net-3.2', 'wx_baseu_xml-3.2', 'wx_baseu-3.2', 'wxregexu-3.2', 'wxexpat-3.2',
-                     'wxjpeg-3.2', 'wxpng-3.2', 'wxtiff-3.2', 'wxzlib-3.2']
-    wx_libraries += cpp.find_library(library, dirs: wx_libdir, static: true)
+  foreach library : wx_names
+    wx_libraries += cpp.find_library(library, dirs: wx_libdir, static: mingw or msvc_static)
   endforeach
   deps += declare_dependency(dependencies: wx_libraries, compile_args: wx_inc + ['-D__WXMSW__'])
   foreach library : ['ws2_32', 'winhttp', 'winmm', 'ole32', 'oleaut32', 'uuid',
                      'gdi32', 'gdiplus', 'msimg32', 'comctl32', 'comdlg32', 'shell32',
                      'shlwapi', 'version', 'uxtheme', 'oleacc', 'imm32', 'advapi32',
                      'rpcrt4', 'secur32', 'setupapi', 'ksuser', 'strmiids', 'dsound',
-                     'winspool', 'wininet', 'lzma', 'opengl32', 'dwmapi']
-    deps += cpp.find_library(library)
+                     'winspool', 'wininet', 'opengl32', 'dwmapi']
+    if msvc_static
+      deps += declare_dependency(link_args: [library + '.lib'])
+    else
+      deps += cpp.find_library(library)
+    endif
   endforeach
-  rc = import('windows').compile_resources('src/resources.rc',
+  rc_args = []
+  rc_deps = []
+  if msvc_static
+    rc_args += '/dMS_EMBED_CATALOG'
+    rc_deps += catalog
+  endif
+  rc = import('windows').compile_resources('src/resources.rc', args: rc_args, depends: rc_deps,
       include_directories: include_directories('.', 'src'),
       depend_files: files('src/morseskimmer.manifest', 'src/icons/app.ico'))
   sources += files('src/radio.cpp')
   sources += rc
-  args = ['-Wa,-mbig-obj', '-DUNICODE', '-D_UNICODE', '-DNOMINMAX', '-DWIN32_LEAN_AND_MEAN',
-          '-DWINVER=0x0601', '-D_WIN32_WINNT=0x0601', '-DCAIRO_WIN32_STATIC_BUILD']
-  link_args = ['-static', '-static-libgcc', '-static-libstdc++']
+  args = ['-DUNICODE', '-D_UNICODE', '-DNOMINMAX', '-DWIN32_LEAN_AND_MEAN',
+          '-DWINVER=0x0601', '-D_WIN32_WINNT=0x0601']
+  if msvc
+    args += ['/bigobj', '/utf-8']
+    if msvc_static
+      args += '-DMS_EMBED_CATALOG'
+    endif
+  else
+    args += ['-Wa,-mbig-obj', '-DCAIRO_WIN32_STATIC_BUILD']
+    deps += cpp.find_library('lzma')
+    link_args = ['-static', '-static-libgcc', '-static-libstdc++']
+  endif
   subsystem = 'windows,6.01'
 else
   deps += [dependency('wxwidgets', version: '>=3.2', modules: ['gl', 'core', 'net', 'base']), dependency('libcurl')]
@@ -104,14 +145,20 @@ endif
 
 receiver_lib = static_library('receiver', receiver_sources, cpp_args: args, dependencies: deps)
 executable('MorseSkimmer', sources, link_with: receiver_lib, include_directories: include_directories('.'),
-           cpp_args: args, link_args: link_args, dependencies: deps,
+           cpp_args: args, link_args: link_args + (msvc ? ['/MANIFEST:NO'] : []), dependencies: deps,
            override_options: get_option('appimage') ? ['optimization=s'] : [],
            win_subsystem: subsystem, install: true)
 
+bandmap_args = windows ? ['-DNOMINMAX'] : []
+if mingw
+  bandmap_args += '-DCAIRO_WIN32_STATIC_BUILD'
+elif msvc
+  bandmap_args += '/utf-8'
+endif
 bandmap_test = executable('test-bandmap', 'tests/bandmap.cpp', 'src/cairo_display.cpp', 'src/bandmap_labels.cpp',
                           dependencies: [cairo, audio, morsedec_dep],
-                          cpp_args: windows ? ['-DCAIRO_WIN32_STATIC_BUILD', '-DNOMINMAX'] : [],
-                          link_args: windows ? ['-static'] : [])
+                          cpp_args: bandmap_args,
+                          link_args: mingw ? ['-static'] : [])
 test('bandmap', bandmap_test)
 
 tci_test = executable('test-tci', 'tests/tci.cpp', link_with: receiver_lib,

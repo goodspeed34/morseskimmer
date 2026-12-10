@@ -221,6 +221,10 @@ enum Action {
 
 void initializeTranslations(const std::string& selection) {
     wxTranslations::Set(new wxTranslations());
+    auto* translations = wxTranslations::Get();
+#ifdef MS_EMBED_CATALOG
+    translations->SetLoader(new wxResourceTranslationsLoader);
+#else
     const auto executableDir = wxFileName(wxStandardPaths::Get().GetExecutablePath()).GetPath();
     wxFileTranslationsLoader::AddCatalogLookupPathPrefix(executableDir + wxFILE_SEP_PATH + "locale");
     wxFileTranslationsLoader::AddCatalogLookupPathPrefix(
@@ -229,7 +233,7 @@ void initializeTranslations(const std::string& selection) {
     wxFileTranslationsLoader::AddCatalogLookupPathPrefix(
         wxStandardPaths::Get().GetResourcesDir() + wxFILE_SEP_PATH + "locale");
 #endif
-    auto* translations = wxTranslations::Get();
+#endif
     const wxLanguage language = selection == "zh_CN" ? wxLANGUAGE_CHINESE_SIMPLIFIED
         : selection == "en" ? wxLANGUAGE_ENGLISH_US : wxLANGUAGE_DEFAULT;
     translations->SetLanguage(language);
@@ -925,7 +929,7 @@ private:
         if (usingN1mm() && !catDial_) radio = n1mmError_.empty() ? _("Waiting for N1MM Radio broadcasts") : n1mmError_;
 #endif
         SetStatusText(!tciSpotError_.empty() ? tciSpotError_ : (message_.empty() ? radio : message_), 2);
-        SetStatusText(network_.listening() ? wxString::Format(_("Telnet users %zu"), network_.users()) : "", 3);
+        SetStatusText(network_.listening() ? wxString::Format(_("Telnet users %zu"), network_.users()) : wxString{}, 3);
         if (auto* bar = GetMenuBar()) {
             for (const auto& item : {std::pair{Capture, capturing()}, std::pair{Scope, visible(scope_)},
                                      std::pair{Calls, visible(calls_)}, std::pair{Blind, blind_},
@@ -2025,14 +2029,15 @@ private:
         setWindowTransitions(dialog, settings_.misc.disableAnimation);
         auto* layout = new wxBoxSizer(wxVERTICAL);
         const auto slider = [&](const wxString& label, int value) {
-            auto* caption = new wxStaticText(&dialog, wxID_ANY, _(label));
+            auto* caption = new wxStaticText(&dialog, wxID_ANY, wxGetTranslation(label));
             const auto help = label == "Brightness" ? "Adjust the overall brightness of waterfall signals."
                 : label == "Contrast" ? "Adjust the difference between weak and strong waterfall signals."
                 : "Adjust the waterfall's gamma response for mid-level signal intensity.";
-            caption->SetToolTip(_(help));
+            const auto tooltip = wxGetTranslation(help);
+            caption->SetToolTip(tooltip);
             layout->Add(caption, 0, wxALL, 8);
             auto* field = new wxSlider(&dialog, wxID_ANY, value, 0, 100, wxDefaultPosition, wxSize(265, -1));
-            field->SetToolTip(_(help));
+            field->SetToolTip(tooltip);
             layout->Add(field, 0, wxLEFT | wxRIGHT | wxEXPAND, 10);
             return field;
         };

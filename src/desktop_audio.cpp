@@ -21,8 +21,9 @@
 
 #if __has_include(<audioclientactivationparams.h>)
 #include <audioclientactivationparams.h>
-#else
-// Process loopback was added after the headers shipped by some MinGW SDKs.
+#endif
+#ifndef VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK
+// Older SDKs and Windows targets may omit the process loopback declarations.
 enum AUDIOCLIENT_ACTIVATION_TYPE { AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK = 1 };
 enum PROCESS_LOOPBACK_MODE { PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE = 0 };
 struct AUDIOCLIENT_ACTIVATION_PARAMS {

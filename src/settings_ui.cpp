@@ -167,7 +167,7 @@ const std::map<wxString, wxString>& tooltips() {
 
 wxString tooltipFor(const wxString& label) {
     const auto found = tooltips().find(label);
-    return found == tooltips().end() ? wxString::Format(_("Configure %s in Settings."), _(label))
+    return found == tooltips().end() ? wxString::Format(_("Configure %s in Settings."), wxGetTranslation(label))
                                      : wxGetTranslation(found->second);
 }
 
@@ -188,11 +188,11 @@ struct Page {
             window = new wxPanel(&book);
         }
         window->SetSizer(layout);
-        book.AddPage(window, _(title));
+        book.AddPage(window, wxGetTranslation(title));
     }
 
     void section(const wxString& caption) {
-        auto* box = new wxStaticBoxSizer(wxVERTICAL, window, _(caption));
+        auto* box = new wxStaticBoxSizer(wxVERTICAL, window, wxGetTranslation(caption));
         layout->Add(box, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, window->FromDIP(12));
         group = box;
         fields = nullptr;
@@ -206,7 +206,7 @@ struct Page {
             fields->AddGrowableCol(1);
             group->Add(fields, 0, wxEXPAND | wxALL, window->FromDIP(8));
         }
-        auto* caption = new wxStaticText(parent(), wxID_ANY, _(label));
+        auto* caption = new wxStaticText(parent(), wxID_ANY, wxGetTranslation(label));
         const auto help = tooltipFor(label);
         if (tooltipField) field->SetToolTip(help);
         fields->Add(caption, 0, wxALIGN_CENTER_VERTICAL);
@@ -246,7 +246,7 @@ struct Page {
     }
 
     wxCheckBox* check(const wxString& label, bool value) {
-        auto* box = new wxCheckBox(parent(), wxID_ANY, _(label));
+        auto* box = new wxCheckBox(parent(), wxID_ANY, wxGetTranslation(label));
         box->SetValue(value);
         box->SetToolTip(tooltipFor(label));
         group->Add(box, 0, wxLEFT | wxRIGHT | wxTOP | wxBOTTOM, window->FromDIP(6));
@@ -255,7 +255,7 @@ struct Page {
     }
 
     wxStaticText* hint(const wxString& text) {
-        auto* message = new wxStaticText(window, wxID_ANY, _(text));
+        auto* message = new wxStaticText(window, wxID_ANY, wxGetTranslation(text));
         message->Wrap(window->FromDIP(472));
         layout->Add(message, 0, wxALL | wxEXPAND, window->FromDIP(14));
         return message;
@@ -618,7 +618,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
     auto* inputHint = inputError.empty() ? nullptr : audio.hint(inputError);
     auto* playbackHint = playbackError.empty() ? nullptr : audio.hint(playbackError);
     auto* applicationHint = application ? audio.hint(applicationError.empty()
-        ? "For silent playback, mute the speakers and leave the selected application unmuted in Volume Mixer."
+        ? wxString("For silent playback, mute the speakers and leave the selected application unmuted in Volume Mixer.")
         : applicationError) : nullptr;
     const auto showAudioSource = [&] {
         const auto selected = source ? audioSources.at(source->GetSelection()) : AudioSource::Recording;
