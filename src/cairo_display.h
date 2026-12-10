@@ -133,4 +133,4 @@ std::uint64_t bandScopeChannelAt(int width, int height, int x, int y, ReceiverBa
                                  const std::vector<Channel>& channels, std::optional<ReceiverBand> viewport = {});
 void paintBandScope(cairo_t* cr, int width, int height, ReceiverBand band,
                     const Receiver::Spectrum& spectrum, std::optional<int> selected, bool live, CanvasColors colors,
-                    std::optional<ReceiverBand> viewport = {});
+                    std::optional<ReceiverBand> viewport = {}, std::int64_t rfOrigin = 0, int rfDirection = 1);

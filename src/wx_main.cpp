@@ -887,6 +887,11 @@ private:
 
     void status() {
         updateQsyControls();
+        const auto scopeFrequency = std::pair{rfOrigin(), rfDirection()};
+        if (scopeFrequency != scopeFrequency_) {
+            scopeFrequency_ = scopeFrequency;
+            if (visible(scope_)) scopeChart_->Refresh(false);
+        }
         const wxString state = connectingTci_ ? _("Connecting to TCI…") :
                                connectingSpyServer_ ? _("Connecting to SpyServer…") :
                                receiver_.running() ? (blind_ ? _("Blind mode") : _("Receiving")) : _("Receiver stopped");
@@ -1696,7 +1701,7 @@ private:
                     paintBandScope(cr, w, h, band, filteredSpectrum(receiver_.spectrum()),
                                    frequencyPin_ ? pinnedOffset() : liveId() ? std::optional<int>(transcript_->hz) : std::nullopt,
                                    receiver_.running(),
-                                   colors, scopeViewport(band));
+                                   colors, scopeViewport(band), rfOrigin(), rfDirection());
                 });
                 scopeChart_->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent& event) {
                     if (wxWindow::FindFocus() == transcriptText_) scopeChart_->SetFocus();
@@ -2534,7 +2539,7 @@ private:
         const bool autoReadDial = (followVfo_ && !isServerTuned(settings_.mode)) ||
             (settings_.mode == ReceiverMode::SdrIq && settings_.centerHz == 0) ||
             (settings_.mode == ReceiverMode::Audio &&
-             (network_.listening() || settings_.network.spectrum || settings_.misc.cwOnly ||
+             (visible(scope_) || network_.listening() || settings_.network.spectrum || settings_.misc.cwOnly ||
               (settings_.network.tciSpots && !settings_.network.reuseTciForSpots)));
         if (autoReadDial && !settingsOpen_ && !pending_.valid() && now >= nextDialRead_ &&
             receiver_.running() && settings_.radio.backend != RadioBackend::None &&
@@ -2570,6 +2575,7 @@ private:
     wxTimer timer_;
     WaterfallCanvas* chart_ = nullptr;
     Chart* scopeChart_ = nullptr;
+    std::pair<std::int64_t, int> scopeFrequency_{0, 1};
     wxToolBar* toolbar_ = nullptr;
     std::unique_ptr<wxMenuBar> hiddenMenuBar_;
     wxButton* dialButton_ = nullptr;

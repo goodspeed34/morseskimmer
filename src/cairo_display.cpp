@@ -601,7 +601,7 @@ std::uint64_t bandScopeChannelAt(int width, int height, int x, int y, ReceiverBa
 
 void paintBandScope(cairo_t* cr, int width, int height, ReceiverBand band,
                     const Receiver::Spectrum& spectrum, std::optional<int> selected, bool live, CanvasColors colors,
-                    std::optional<ReceiverBand> viewport) {
+                    std::optional<ReceiverBand> viewport, std::int64_t rfOrigin, int rfDirection) {
     const auto plot = scopePlot(width, height, band, viewport);
     if (!plot) return;
     const auto [left, top, right, bottom, low, high] = *plot;
@@ -614,21 +614,28 @@ void paintBandScope(cairo_t* cr, int width, int height, ReceiverBand band,
         cairo_line_to(cr, right, y);
     }
     cairo_stroke(cr);
-    const int tick = viewport ? frequencyTick((high - low) / std::max(1, (right - left) / 80)) : band.tick;
-    const int firstTick = viewport ? low + (tick - low % tick) % tick
-                                   : band.low < 0 ? band.low - band.low % tick : tick;
+    const int tick = viewport || rfOrigin
+        ? frequencyTick((high - low) / std::max(1, (right - left) / 80)) : band.tick;
+    const auto axisLow = rfDirection * rfOrigin + low;
+    const int firstTick = viewport || rfOrigin ? low + static_cast<int>((tick - axisLow % tick) % tick)
+                                                : band.low < 0 ? band.low - band.low % tick : tick;
+    double lastLabelRight = 0;
     for (int hz = firstTick; hz <= high; hz += tick) {
         const auto x = plot->xAt(hz);
         color(cr, colors.foreground, 0.25);
         cairo_move_to(cr, x + .5, top);
         cairo_line_to(cr, x + .5, bottom);
         cairo_stroke(cr);
-        const auto label = frequency(hz, band.low < 0);
+        const auto label = rfOrigin ? radioKHz(rfOrigin + rfDirection * hz) + " kHz"
+                                    : frequency(hz, band.low < 0);
         cairo_text_extents_t extents{};
         cairo_text_extents(cr, label.c_str(), &extents);
         const auto labelWidth = extents.x_advance;
-        text(cr, std::clamp(x - labelWidth / 2, 4.0, std::max(4.0, width - labelWidth - 4)),
-             bottom + 16, label, colors.foreground);
+        const auto labelLeft = std::clamp(x - labelWidth / 2, 4.0, std::max(4.0, width - labelWidth - 4));
+        if (labelLeft >= lastLabelRight + 4) {
+            text(cr, labelLeft, bottom + 16, label, colors.foreground);
+            lastLabelRight = labelLeft + labelWidth;
+        }
     }
     if (live) {
         cairo_save(cr);

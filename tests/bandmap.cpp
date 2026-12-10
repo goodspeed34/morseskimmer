@@ -112,6 +112,26 @@ void verifyFollowedSpectrum() {
           "Band Scope snapped outside the click tolerance or plot.");
 }
 
+void verifyScopeRfGrid() {
+    constexpr ReceiverBand audio{100, 3100, 500};
+    constexpr std::int64_t origin = 2400000100LL;
+    constexpr CanvasColors colors{0, 0xffffff, 0xffffff};
+    const Receiver::Spectrum spectrum{};
+    Canvas upper, lower, unknown;
+    paintBandScope(upper.painter.get(), width, height, audio, spectrum, {}, false, colors, {}, origin);
+    paintBandScope(lower.painter.get(), width, height, audio, spectrum, {}, false, colors, {}, origin, -1);
+    paintBandScope(unknown.painter.get(), width, height, audio, spectrum, {}, false, colors);
+    const auto gridAt = [](const Canvas& canvas, int hz) {
+        const auto x = static_cast<int>(std::lround(14 + (hz - audio.low) * (width - 24 - 14) / 3000.0));
+        return canvas.pixel(x - 1, 40) || canvas.pixel(x, 40) || canvas.pixel(x + 1, 40);
+    };
+    check(gridAt(upper, 900) && !gridAt(lower, 900) && !gridAt(unknown, 900),
+          "Band Scope did not align upper-sideband ticks to absolute RF.");
+    check(gridAt(lower, 1100) && !gridAt(upper, 1100) && !gridAt(unknown, 1100),
+          "Band Scope did not align lower-sideband ticks to absolute RF.");
+    check(gridAt(unknown, 1000), "Band Scope lost the offset scale without an RF reference.");
+}
+
 void verifyScrollIndicator(const SignalDisplay& display, BandmapLayout layout) {
     layout.left = 10;
     const auto band = receiverBand(ReceiverMode::SdrIq, 250000);
@@ -392,6 +412,7 @@ void verify() {
     verifyCaptionFont(display, band, compact);
     verifyCanvasColors(display, band, compact);
     verifyFollowedSpectrum();
+    verifyScopeRfGrid();
     verifyScrollIndicator(display, compact);
     verifyCallsignHighlight(display, band, narrowLabels);
     verifyNearbySignals(display, band, compact);
