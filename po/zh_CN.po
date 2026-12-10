@@ -385,6 +385,9 @@ msgstr "  |  %d WPM"
 msgid "Band Scope"
 msgstr "频谱"
 
+msgid "Band Scope — %.3f kHz"
+msgstr "频谱 — %.3f kHz"
+
 msgid "A compact view of signal power across the receiver's frequency range."
 msgstr "以紧凑视图显示接收机频率范围内的信号强度。"
 

@@ -890,7 +890,10 @@ private:
         const auto scopeFrequency = std::pair{rfOrigin(), rfDirection()};
         if (scopeFrequency != scopeFrequency_) {
             scopeFrequency_ = scopeFrequency;
-            if (visible(scope_)) scopeChart_->Refresh(false);
+            if (visible(scope_)) {
+                scopeChart_->Refresh(false);
+                updateScopeTitle();
+            }
         }
         const wxString state = connectingTci_ ? _("Connecting to TCI…") :
                                connectingSpyServer_ ? _("Connecting to SpyServer…") :
@@ -1119,6 +1122,7 @@ private:
             receiver_.setWaterfallRange({0, 0});
         }
         chart_->setView(plot_, passband);
+        if (visible(scope_)) updateScopeTitle();
         if (followVfo_ && visible(scope_)) scopeChart_->Refresh(false);
         if (!heightLimitPending_) {
             heightLimitPending_ = true;
@@ -1683,6 +1687,22 @@ private:
         return {};
     }
 
+    void updateScopeTitle() {
+        wxString title = _("Band Scope");
+        const auto origin = rfOrigin();
+        if (scopeHovered_ && origin && visible(scope_)) {
+            const auto cursor = scopeChart_->ScreenToClient(wxGetMousePosition());
+            const auto size = scopeChart_->GetClientSize();
+            const auto band = receiverCoverage();
+            if (const auto offset = bandScopeFrequencyAt(size.x, size.y, cursor.x, cursor.y,
+                                                         band, scopeViewport(band))) {
+                const auto frequency = origin + rfDirection() * *offset;
+                title = wxString::Format(_("Band Scope — %.3f kHz"), frequency / 1000.0);
+            }
+        }
+        if (scope_->GetTitle() != title) scope_->SetTitle(title);
+    }
+
     void toggleTool(int action) {
         auto*& window = action == Scope ? scope_ : calls_;
         if (!window) {
@@ -1716,6 +1736,22 @@ private:
                                                                 band, channels_, viewport));
                     }
                 });
+                const auto trackScopeCursor = [this](wxMouseEvent& event) {
+                    scopeHovered_ = true;
+                    updateScopeTitle();
+                    event.Skip();
+                };
+                scopeChart_->Bind(wxEVT_ENTER_WINDOW, trackScopeCursor);
+                scopeChart_->Bind(wxEVT_MOTION, trackScopeCursor);
+                scopeChart_->Bind(wxEVT_LEAVE_WINDOW, [this](wxMouseEvent& event) {
+                    scopeHovered_ = false;
+                    updateScopeTitle();
+                    event.Skip();
+                });
+                scopeChart_->Bind(wxEVT_SIZE, [this](wxSizeEvent& event) {
+                    updateScopeTitle();
+                    event.Skip();
+                });
                 scopeChart_->SetToolTip(_("Click near a signal to open its transcript, or Shift-click to pin a frequency."));
             } else {
                 callsList_ = new wxListCtrl(window, wxID_ANY, wxDefaultPosition, wxDefaultSize,
@@ -1747,11 +1783,19 @@ private:
             window->Bind(wxEVT_CLOSE_WINDOW, [this, window](wxCloseEvent& e) {
                 if (!e.CanVeto()) { e.Skip(); return; }
                 window->Hide();
+                if (window == scope_) {
+                    scopeHovered_ = false;
+                    updateScopeTitle();
+                }
                 e.Veto();
                 status();
             });
         }
         window->Show(!window->IsShown());
+        if (action == Scope && !window->IsShown()) {
+            scopeHovered_ = false;
+            updateScopeTitle();
+        }
         if (window->IsShown() && action == Calls) updateCalls();
         status();
     }
@@ -2576,6 +2620,7 @@ private:
     WaterfallCanvas* chart_ = nullptr;
     Chart* scopeChart_ = nullptr;
     std::pair<std::int64_t, int> scopeFrequency_{0, 1};
+    bool scopeHovered_ = false;
     wxToolBar* toolbar_ = nullptr;
     std::unique_ptr<wxMenuBar> hiddenMenuBar_;
     wxButton* dialButton_ = nullptr;
