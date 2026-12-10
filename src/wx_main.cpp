@@ -84,8 +84,10 @@ void refreshTranscriptText(wxTextCtrl& control, const wxString& text, const std:
     if (changedSpan.first != previousSpans.end()) styleStart = std::min(styleStart, changedSpan.first->start);
     if (changedSpan.second != spans.end()) styleStart = std::min(styleStart, changedSpan.second->start);
 
-    // Keep edits, highlighting, and the final scroll in a single redraw.
+    // wxGTK detaches the buffer during Freeze(), which can flash and disturb scrolling.
+#ifndef __WXGTK__
     wxWindowUpdateLocker lock(&control);
+#endif
     if (textChanged) {
         const auto suffix = text.Mid(textStart);
         const auto oldEnd = control.GetLastPosition();
