@@ -96,6 +96,18 @@ msgstr "保留菜单栏"
 msgid "Band &Scope\tF3"
 msgstr "频谱(&S)\tF3"
 
+msgid "Transcript Text Size..."
+msgstr "解码文本字号…"
+
+msgid "Transcript Text Size"
+msgstr "解码文本字号"
+
+msgid "Point size"
+msgstr "字号（磅）"
+
+msgid "Could not save the transcript text size."
+msgstr "无法保存解码文本字号。"
+
 msgid "Show or hide the separate band scope window."
 msgstr "显示或隐藏独立的频谱窗口。"
 

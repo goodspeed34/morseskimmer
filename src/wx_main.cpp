@@ -17,6 +17,7 @@
 #include <wx/intl.h>
 #include <wx/listctrl.h>
 #include <wx/notebook.h>
+#include <wx/numdlg.h>
 #include <wx/rawbmp.h>
 #include <wx/spinctrl.h>
 #include <wx/stdpaths.h>
@@ -55,6 +56,9 @@ constexpr int maxWaterfallScale = 10000;
 constexpr int waterfallTopInset = 2;
 constexpr int waterfallBottomInset = 8;
 constexpr int mainWindowMinWidth = 620;
+constexpr int defaultTranscriptFontSize = 13;
+constexpr int minTranscriptFontSize = 8;
+constexpr int maxTranscriptFontSize = 36;
 constexpr int transcriptPinToleranceHz = 50;
 constexpr int callsignMatchToleranceHz = 50;
 
@@ -69,6 +73,19 @@ void setAlwaysOnTop(wxFrame& window, bool enabled) {
                              sel_registerName("setHidesOnDeactivate:"), !enabled);
     }
 #endif
+}
+
+void styleTranscriptText(wxTextCtrl& control, const std::vector<CallsignSpan>& spans, std::size_t start) {
+    const auto end = control.GetLastPosition();
+    if (start >= static_cast<std::size_t>(end)) return;
+    control.SetStyle(start, end, wxTextAttr(control.GetForegroundColour()));
+    const wxColour accent(decodedCallTextColor >> 16, (decodedCallTextColor >> 8) & 255,
+                          decodedCallTextColor & 255);
+    const wxTextAttr callsignStyle(accent.ChangeLightness(wxSystemSettings::GetAppearance().IsDark() ? 165 : 100));
+    for (const auto& span : spans) {
+        const auto spanEnd = span.start + span.length;
+        if (spanEnd > start) control.SetStyle(std::max(start, span.start), spanEnd, callsignStyle);
+    }
 }
 
 void refreshTranscriptText(wxTextCtrl& control, const wxString& text, const std::vector<CallsignSpan>& spans,
@@ -101,19 +118,9 @@ void refreshTranscriptText(wxTextCtrl& control, const wxString& text, const std:
         }
     }
 
-    const auto end = control.GetLastPosition();
-    if (styleStart < static_cast<std::size_t>(end)) {
-        control.SetStyle(styleStart, end, wxTextAttr(control.GetForegroundColour()));
-        const wxColour accent(decodedCallTextColor >> 16, (decodedCallTextColor >> 8) & 255,
-                              decodedCallTextColor & 255);
-        const wxTextAttr callsignStyle(accent.ChangeLightness(wxSystemSettings::GetAppearance().IsDark() ? 165 : 100));
-        for (const auto& span : spans) {
-            const auto spanEnd = span.start + span.length;
-            if (spanEnd > styleStart) control.SetStyle(std::max(styleStart, span.start), spanEnd, callsignStyle);
-        }
-    }
+    styleTranscriptText(control, spans, styleStart);
     previousSpans = spans;
-    if (textChanged) control.ShowPosition(end);
+    if (textChanged) control.ShowPosition(control.GetLastPosition());
 }
 
 struct CallsignPresence {
@@ -206,7 +213,7 @@ void importLegacyFile(const wxString& source, const wxString& destination) {
 
 enum Action {
     Capture = wxID_HIGHEST + 1, Scope, Calls, Blind, Waterfall, Setup, ReadDial, Tune,
-    Clear, Collapse, Bandmap, Spectrogram, TranscriptView, ToggleToolbar, ToggleMenuBar, AlwaysOnTop,
+    Clear, Collapse, Bandmap, Spectrogram, TranscriptView, TranscriptFontSize, ToggleToolbar, ToggleMenuBar, AlwaysOnTop,
     DataFolder, EmailAuthor, Website, SourceCode, Licenses,
     FilterLabels, LabelMenu, DeleteLabels, VerifiedLabels, AllLabels, RawLabels, Show599,
     LanguageSystem, LanguageEnglish, LanguageChinese
@@ -619,8 +626,7 @@ public:
         transcriptLayout->Add(transcriptHeader, 0, wxEXPAND | wxBOTTOM, 4);
         transcriptText_ = new wxTextCtrl(transcriptPane_, wxID_ANY, {}, wxDefaultPosition, wxDefaultSize,
                                         wxTE_MULTILINE | wxTE_READONLY | wxTE_RICH2);
-        transcriptText_->SetFont(wxFontInfo(11).Family(wxFONTFAMILY_TELETYPE));
-        transcriptText_->SetMinSize(wxSize(wxDefaultCoord, 2 * transcriptText_->GetCharHeight() + FromDIP(8)));
+        applyTranscriptFont();
         transcriptText_->SetToolTip(_("Live decoded text for the selected signal. Focus this text to hold a readable snapshot."));
         transcriptText_->Bind(wxEVT_MOUSEWHEEL, [this](wxMouseEvent& e) {
             transcriptText_->SetFocus();
@@ -688,6 +694,7 @@ private:
         view->AppendCheckItem(Bandmap, _("&Bandmap"), _("Show or hide callsign labels beside the waterfall."));
         view->AppendCheckItem(Spectrogram, _("S&pectrogram"), _("Show or hide the spectrogram."));
         view->AppendCheckItem(TranscriptView, _("&Transcript"), _("Show or hide the transcript pane."));
+        view->Append(TranscriptFontSize, _("Transcript Text Size..."));
         view->AppendCheckItem(ToggleToolbar, _("Too&lbar"), _("Show or hide the main toolbar."));
 #ifndef __WXOSX__
         view->AppendCheckItem(ToggleMenuBar, _("&Menu Bar"), _("Show or hide the main menu bar."));
@@ -779,6 +786,9 @@ private:
         config_ = std::make_unique<wxFileConfig>("Morse Skimmer", "", configDir + wxFILE_SEP_PATH + "settings.ini",
                                                  "", wxCONFIG_USE_LOCAL_FILE);
         settings_ = readAppSettings(*config_);
+        transcriptFontSize_ = std::clamp(config_->ReadLong("/Transcript/FontSize", defaultTranscriptFontSize),
+                                        static_cast<long>(minTranscriptFontSize),
+                                        static_cast<long>(maxTranscriptFontSize));
         inputGainDb_ = std::clamp(config_->ReadLong("/Receiver/InputGainDb", 0),
                                   static_cast<long>(Receiver::minInputGainDb),
                                   static_cast<long>(Receiver::maxInputGainDb));
@@ -1064,6 +1074,32 @@ private:
         layout->Show(transcriptPane_, showTranscript_);
         body->Layout();
         updateMinimumSize();
+    }
+
+    void applyTranscriptFont() {
+        const wxFont font(wxFontInfo(transcriptFontSize_).Family(wxFONTFAMILY_TELETYPE));
+        transcriptText_->SetFont(font);
+        wxTextAttr style;
+        style.SetFont(font);
+        transcriptText_->SetDefaultStyle(style);
+        const auto end = transcriptText_->GetLastPosition();
+        if (end > 0) {
+            transcriptText_->SetStyle(0, end, style);
+            styleTranscriptText(*transcriptText_, transcriptSpans_, 0);
+        }
+        transcriptText_->SetMinSize(wxSize(FromDIP(100), 3 * transcriptText_->GetCharHeight() + FromDIP(8)));
+    }
+
+    void chooseTranscriptFontSize() {
+        wxNumberEntryDialog dialog(this, {}, _("Point size"), _("Transcript Text Size"), transcriptFontSize_,
+                                   minTranscriptFontSize, maxTranscriptFontSize);
+        setWindowTransitions(dialog, settings_.misc.disableAnimation);
+        if (dialog.ShowModal() != wxID_OK || dialog.GetValue() == transcriptFontSize_) return;
+        transcriptFontSize_ = static_cast<int>(dialog.GetValue());
+        applyTranscriptFont();
+        updatePaneVisibility();
+        config_->Write("/Transcript/FontSize", static_cast<long>(transcriptFontSize_));
+        if (!config_->Flush()) throw std::runtime_error("Could not save the transcript text size.");
     }
 
     void updateView(int width, int height) {
@@ -2333,6 +2369,9 @@ private:
                 showTranscript_ = !showTranscript_;
                 updatePaneVisibility();
                 break;
+            case TranscriptFontSize:
+                chooseTranscriptFontSize();
+                break;
             case ToggleToolbar:
                 toolbar_->Show(!toolbar_->IsShown());
                 SendSizeEvent();
@@ -2594,6 +2633,7 @@ private:
     WaterfallSettings appearance_;
     bool waterfallAutoLevel_ = true;
     int waterfallHzPerPixel_ = defaultWaterfallScale;
+    int transcriptFontSize_ = defaultTranscriptFontSize;
     wxString dataDir_, message_, tciSpotError_;
     std::unique_ptr<TciSpotClient> spotTci_;
     std::chrono::steady_clock::time_point nextTciSpotConnect_;

@@ -32,6 +32,7 @@ the dial and **QSY** tunes to the selected signal.
 
 The waterfall adjusts its colors to the noise floor by default. Clear
 **Auto level** under **View → Waterfall Settings** to use a fixed scale.
+Use **View → Transcript Text Size** to change the size of decoded text.
 
 ## Radios and loggers
 
