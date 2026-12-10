@@ -563,7 +563,7 @@ public:
         });
         chart_->SetMinSize(wxSize(wxDefaultCoord, FromDIP(36)));
         chart_->SetToolTip(_("Click the left scroll indicator to jump to a frequency. Right-drag, drag the ruler, or scroll to pan. Click a signal to open its transcript, or Shift-click to pin a frequency."));
-        col->Add(chart_, 1, wxEXPAND);
+        col->Add(chart_, 2, wxEXPAND);
         chart_->Bind(wxEVT_SIZE, [this](wxSizeEvent& e) {
             updateView(e.GetSize().x, e.GetSize().y);
             chart_->Refresh(false);
@@ -630,7 +630,7 @@ public:
         });
         transcriptLayout->Add(transcriptText_, 1, wxEXPAND);
         transcriptPane_->SetSizer(transcriptLayout);
-        col->Add(transcriptPane_, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 10);
+        col->Add(transcriptPane_, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 10);
         auto* root = new wxBoxSizer(wxVERTICAL);
         root->Add(body, 1, wxEXPAND);
         SetSizer(root);
@@ -661,6 +661,7 @@ public:
             message_ = wxGetTranslation(wxString::FromUTF8(error.what()));
         }
         status();
+        CallAfter([this] { updateMinimumSize(); });
         Bind(wxEVT_TIMER, [this](wxTimerEvent&) { tick(); }, timer_.GetId());
         timer_.Start(15);
     }
@@ -724,6 +725,7 @@ private:
                 SetMenuBar(hiddenMenuBar_.release());
                 SetAcceleratorTable(wxNullAcceleratorTable);
                 SendSizeEvent();
+                updateMinimumSize();
                 status();
             }
             event.Skip();
@@ -751,6 +753,7 @@ private:
         if (!shortcuts.empty())
             SetAcceleratorTable(wxAcceleratorTable(static_cast<int>(shortcuts.size()), shortcuts.data()));
         SendSizeEvent();
+        updateMinimumSize();
     }
 
     void loadSettings() {
@@ -1056,10 +1059,9 @@ private:
         waterfallHeading_->Show(showSpectrogram_);
         bandmapHeading_->Show(showBandmap_);
         layout->Show(chart_, showChart);
-        layout->GetItem(transcriptPane_)->SetProportion(showChart ? 0 : 1);
         layout->Show(transcriptPane_, showTranscript_);
         body->Layout();
-        updateHeightLimit();
+        updateMinimumSize();
     }
 
     void updateView(int width, int height) {
@@ -1124,13 +1126,6 @@ private:
         chart_->setView(plot_, passband);
         if (visible(scope_)) updateScopeTitle();
         if (followVfo_ && visible(scope_)) scopeChart_->Refresh(false);
-        if (!heightLimitPending_) {
-            heightLimitPending_ = true;
-            CallAfter([this] {
-                heightLimitPending_ = false;
-                updateHeightLimit();
-            });
-        }
     }
 
     void syncWaterfallView() {
@@ -1141,28 +1136,13 @@ private:
         if (visible(scope_)) scopeChart_->Refresh(false);
     }
 
-    void updateHeightLimit() {
+    void updateMinimumSize() {
         if (IsIconized()) return;
         const auto size = GetSize();
         const int chromeHeight = size.y - GetClientSize().y;
         const int minHeight = chromeHeight + chart_->GetContainingSizer()->CalcMin().y;
-        int maxHeight = wxDefaultCoord;
-        const bool bandwidthKnown = !hasStreamSpectrum() ||
-                                    (receiver_.running() && captureSpectrum_.sampleRate > 0);
-        if (chart_->IsShown() && bandwidthKnown) {
-            const int bandwidth = waterfallBand_.high - waterfallBand_.low;
-            const int rows = (bandwidth + waterfallHzPerPixel_ - 1) / waterfallHzPerPixel_ + 1;
-            const int chartLimit = waterfallTopInset + rows + waterfallBottomInset;
-            const int chartMinimum = chart_->GetEffectiveMinSize().y;
-            maxHeight = minHeight + std::max(0, chartLimit - chartMinimum);
-        }
-        if (GetMaxSize().y != maxHeight || GetMinSize().y != minHeight)
-            SetSizeHints(mainWindowMinWidth, minHeight, wxDefaultCoord, maxHeight);
-        const int height = std::max(minHeight, maxHeight == wxDefaultCoord ? size.y : std::min(size.y, maxHeight));
-        if (height != size.y) {
-            if (IsMaximized()) Maximize(false);
-            SetSize(GetSize().x, height);
-        }
+        if (GetMinSize().y != minHeight) SetMinSize(wxSize(mainWindowMinWidth, minHeight));
+        if (!IsMaximized() && size.y < minHeight) SetSize(size.x, minHeight);
     }
 
     void pan(int pixels) {
@@ -2354,6 +2334,7 @@ private:
             case ToggleToolbar:
                 toolbar_->Show(!toolbar_->IsShown());
                 SendSizeEvent();
+                updateMinimumSize();
                 break;
             case ToggleMenuBar:
                 hideMenuBar();
@@ -2611,7 +2592,6 @@ private:
     WaterfallSettings appearance_;
     bool waterfallAutoLevel_ = true;
     int waterfallHzPerPixel_ = defaultWaterfallScale;
-    bool heightLimitPending_ = false;
     wxString dataDir_, message_, tciSpotError_;
     std::unique_ptr<TciSpotClient> spotTci_;
     std::chrono::steady_clock::time_point nextTciSpotConnect_;
