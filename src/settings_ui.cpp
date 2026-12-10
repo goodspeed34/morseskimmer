@@ -335,7 +335,7 @@ AppSettings readAppSettings(const wxConfigBase& c) {
     n.port = integer("/Network/Port", n.port, 1, 65535);
     n.requirePassword = c.ReadBool("/Network/RequirePassword", false);
     n.password = string("/Network/Password", "");
-    n.cqOnly = c.ReadBool("/Network/CQOnly", false);
+    n.cqOnly = c.ReadBool("/Network/CQOnly", n.cqOnly);
     n.tciSpots = c.ReadBool("/Network/TCISpots", false);
     n.reuseTciForSpots = c.ReadBool("/Network/TCISpotUseReceiver", n.reuseTciForSpots);
     n.tciSpotEndpoint.host = string("/Network/TCISpotHost", n.tciSpotEndpoint.host);

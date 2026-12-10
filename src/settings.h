@@ -16,7 +16,7 @@ struct OperatorSettings {
 };
 
 struct NetworkSettings {
-    bool telnet = false, requirePassword = false, cqOnly = false, commands = false, restrictUser = false;
+    bool telnet = false, requirePassword = false, cqOnly = true, commands = false, restrictUser = false;
     int port = 7300;
     std::string bindAddress = "127.0.0.1";
     std::string password, commandUser;
