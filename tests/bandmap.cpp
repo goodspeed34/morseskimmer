@@ -167,10 +167,10 @@ void verifyScrollIndicator(const SignalDisplay& display, BandmapLayout layout) {
 
 void verifyLabels() {
     std::vector<morsedec_character> characters;
-    auto append = [&](std::string_view word, morsedec_word_type type, bool lowSnr = false) {
+    auto append = [&](std::string_view word, morsedec_word_type type, bool lowSnr = false, int wordEnd = 1) {
         for (std::size_t i = 0; i < word.size(); ++i)
             characters.push_back({static_cast<unsigned char>(word[i]), type, characters.size(), lowSnr, 0,
-                                  i + 1 == word.size()});
+                                  i + 1 == word.size() ? wordEnd : 0});
     };
     append("CQ", MORSEDEC_WORD_DICTIONARY);
     append("DE", MORSEDEC_WORD_DICTIONARY);
@@ -206,6 +206,65 @@ void verifyLabels() {
     decodeChannelText(ownCall, characters.data(), characters.size());
     check(ownCall.decodedCalls.size() == 1 && ownCall.decodedCalls.front().de && !ownCall.decodedCalls.front().cq,
           "An own-station DE call was not distinguished from a CQ.");
+    characters.clear();
+
+    const auto decodedCq = [&](bool weakCall = false) {
+        append("W1AW", MORSEDEC_WORD_CALLSIGN, weakCall);
+        Channel result{};
+        decodeChannelText(result, characters.data(), characters.size());
+        characters.clear();
+        check(result.decodedCalls.size() == 1 && result.decodedCalls.front().word == L"W1AW",
+              "The CQ preamble introduced a spurious callsign.");
+        return result.decodedCalls.front().cq;
+    };
+    for (const auto qualifier : {"DX", "EU", "TEST", "POTA", "SOTA", "QRP"}) {
+        append("CQ", MORSEDEC_WORD_DICTIONARY);
+        append(qualifier, MORSEDEC_WORD_GENERIC);
+        append("DE", MORSEDEC_WORD_DICTIONARY);
+        check(decodedCq(), "A directed, contest, or activity CQ was missed.");
+    }
+    append("CQ", MORSEDEC_WORD_DICTIONARY);
+    append("TEST", MORSEDEC_WORD_DICTIONARY);
+    append("CQ", MORSEDEC_WORD_DICTIONARY);
+    append("POTA", MORSEDEC_WORD_GENERIC);
+    append("20M", MORSEDEC_WORD_CALLSIGN);
+    check(decodedCq(), "Repeated CQs and multiple qualifiers should lead to a single CQ callsign.");
+    append("cq", MORSEDEC_WORD_PROSIGN);
+    append("dx", MORSEDEC_WORD_PROSIGN);
+    check(decodedCq(), "The CQ prosign was missed.");
+
+    append("CQ", MORSEDEC_WORD_DICTIONARY);
+    append("DX", MORSEDEC_WORD_GENERIC, true);
+    check(!decodedCq(), "A weak qualifier carried CQ context.");
+    append("CQ", MORSEDEC_WORD_PROVISIONAL);
+    check(!decodedCq(), "A provisional CQ marked a call.");
+    append("CQ", MORSEDEC_WORD_DICTIONARY);
+    check(!decodedCq(true), "A weak call was marked CQ.");
+    append("CQ", MORSEDEC_WORD_DICTIONARY);
+    append("599", MORSEDEC_WORD_REPORT);
+    append("DE", MORSEDEC_WORD_DICTIONARY);
+    check(!decodedCq(), "A CQ carried through an unrelated exchange.");
+    append("CQ", MORSEDEC_WORD_DICTIONARY);
+    append("DX", MORSEDEC_WORD_GENERIC, false, 2);
+    append("DE", MORSEDEC_WORD_DICTIONARY);
+    check(!decodedCq(), "A CQ carried through a longer break.");
+
+    append("VVV", MORSEDEC_WORD_GENERIC);
+    append("DE", MORSEDEC_WORD_DICTIONARY);
+    check(decodedCq(), "VVV DE did not mark the following callsign as CQ.");
+    append("VVVV", MORSEDEC_WORD_GENERIC);
+    check(decodedCq(), "Grouped Vs without DE did not mark the following callsign as CQ.");
+    append("V", MORSEDEC_WORD_GENERIC);
+    append("V", MORSEDEC_WORD_GENERIC);
+    append("V", MORSEDEC_WORD_GENERIC);
+    check(decodedCq(), "Spaced Vs did not mark the following callsign as CQ.");
+    append("VV", MORSEDEC_WORD_GENERIC);
+    append("DE", MORSEDEC_WORD_DICTIONARY);
+    check(!decodedCq(), "Two Vs were mistaken for a CQ.");
+    append("VVV", MORSEDEC_WORD_GENERIC, true);
+    check(!decodedCq(), "A weak run of Vs marked the following callsign as CQ.");
+    append("VVV", MORSEDEC_WORD_GENERIC, false, 2);
+    check(!decodedCq(), "A run of Vs carried CQ context through a longer break.");
 }
 
 void verifyScrollingCaption(const SignalDisplay& display, ReceiverBand band, BandmapLayout layout,
