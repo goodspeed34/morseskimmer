@@ -235,6 +235,8 @@ void testCapture(bool iq) {
     else require(capture->modulation() == "CW", "AF modulation was not read.");
 
     auto receiver = std::make_unique<Receiver>();
+    // This test expects automatic acquisition of an unkeyed tone. Vail looks for Morse keying.
+    receiver->setDecoderEngine(DecoderEngine::Morsedec);
     const auto mode = iq ? ReceiverMode::TciIq : ReceiverMode::TciAf;
     const auto band = receiverBand(mode, rate);
     receiver->start(-1, mode, {{band.low, band.high}}, decoderCapacity, AudioSource::Recording,

@@ -357,7 +357,8 @@ AppSettings readAppSettings(const wxConfigBase& c) {
     s.misc.adaptive = c.ReadBool("/Misc/Adaptive", true);
     s.misc.cwOnly = c.ReadBool("/Misc/CWOnly", false);
     s.misc.disableAnimation = c.ReadBool("/Misc/DisableAnimation", false);
-    if (string("/Misc/DecoderEngine", "") == "vail") s.misc.engine = DecoderEngine::Vail;
+    // Older builds saved /Misc/DecoderEngine even for the implicit libmorsedec default.
+    if (string("/Misc/DecoderEngineChoice", "") == "libmorsedec") s.misc.engine = DecoderEngine::Morsedec;
     s.misc.language = string("/Misc/Language", "system");
     if (s.misc.language != "system" && s.misc.language != "en" && s.misc.language != "zh_CN")
         s.misc.language = "system";
@@ -429,7 +430,7 @@ void writeAppSettings(wxConfigBase& c, const AppSettings& s) {
     c.Write("/Misc/Adaptive", s.misc.adaptive);
     c.Write("/Misc/CWOnly", s.misc.cwOnly);
     c.Write("/Misc/DisableAnimation", s.misc.disableAnimation);
-    string("/Misc/DecoderEngine", s.misc.engine == DecoderEngine::Vail ? "vail" : "libmorsedec");
+    string("/Misc/DecoderEngineChoice", s.misc.engine == DecoderEngine::Vail ? "vail" : "libmorsedec");
     c.Write("/Misc/Language", wxString::FromUTF8(s.misc.language));
 }
 

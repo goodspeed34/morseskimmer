@@ -2,10 +2,10 @@
 
 ## Unreleased
 
-- Added vail as a second CW decoder. Choose it under **Settings → Misc →
-  Decoder engine**. It lists every signal that is keyed like Morse code, weak
-  ones too, and takes far more processor time: about two threads for 96 kHz of
-  I/Q. libmorsedec stays the default.
+- Made vail the default CW decoder for new installations and upgrades. It
+  detects weak signals and uses about two CPU threads for 96 kHz of I/Q.
+  To switch back to libmorsedec, choose it under **Settings → Misc →
+  Decoder engine**. Morse Skimmer remembers this choice.
 
 ## 0.3.0
 

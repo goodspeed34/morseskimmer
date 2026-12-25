@@ -3,9 +3,9 @@
 Morse Skimmer decodes several amateur-radio CW signals at once from receiver
 audio or SDR I/Q. Click a trace on the waterfall to read that signal's text.
 Decoded callsigns appear on the bandmap and can be sent to a logger as DX spots.
-The decoder is [libmorsedec](https://github.com/goodspeed34/libmorsedec) or
-[vail](https://github.com/TheRealKamisama/vail-decoder). Choose one under
-**View → Settings → Misc → Decoder engine**. vail takes more processor time,
+[vail](https://github.com/TheRealKamisama/vail-decoder) is the default decoder,
+including on upgrade. To use [libmorsedec](https://github.com/goodspeed34/libmorsedec),
+select it under **View → Settings → Misc → Decoder engine**. vail takes more processor time,
 about two threads for 96 kHz of I/Q.
 
 ## Install

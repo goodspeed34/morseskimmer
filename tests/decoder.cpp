@@ -225,7 +225,7 @@ void testSwitch() {
     Receiver receiver;
     receiver.start(-1, ReceiverMode::Audio, {{100, 3000}}, decoderCapacity, AudioSource::Recording, {}, 48000,
                    std::make_unique<KeyedCapture>(std::vector<Station>{{"CQ DE K1ABC K ", 600, 25, 3000}}, false, 48000));
-    for (const auto engine : {DecoderEngine::Vail, DecoderEngine::Morsedec}) {
+    for (const auto engine : {DecoderEngine::Morsedec, DecoderEngine::Vail}) {
         const auto generation = receiver.decoderGeneration();
         receiver.setDecoderEngine(engine);
         require(receiver.configureDecoder({{100, 3000}}, decoderCapacity), "The engine change was ignored.");

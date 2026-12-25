@@ -41,7 +41,7 @@ struct MiscSettings {
     int region = 1, maxDecoders = decoderCapacity;
     bool cwOnly = false, adaptive = true, disableAnimation = false;
     std::string language = "system";
-    DecoderEngine engine = DecoderEngine::Morsedec;
+    DecoderEngine engine = DecoderEngine::Vail;
 };
 
 struct AppSettings {

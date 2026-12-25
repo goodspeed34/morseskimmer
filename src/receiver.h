@@ -170,7 +170,7 @@ private:
     PaStream* input_ = nullptr;
     std::unique_ptr<DesktopAudioCapture> playback_;
     std::unique_ptr<CwDecoder> decoder_;
-    DecoderEngine selectedEngine_ = DecoderEngine::Morsedec, engine_ = DecoderEngine::Morsedec;
+    DecoderEngine selectedEngine_ = DecoderEngine::Vail, engine_ = selectedEngine_;
     std::uint64_t decoderGeneration_ = 0;
     fftwf_plan transform_ = nullptr;
     ReceiverMode mode_ = ReceiverMode::Audio;
