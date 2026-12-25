@@ -268,7 +268,7 @@ void showLicenses(wxWindow* parent) {
 void showAbout(wxWindow* parent) {
     wxDialog dialog(parent, wxID_ANY, _("About Morse Skimmer"));
     const auto* details = wxTRANSLATE(
-        "Morse Skimmer %s\nCopyright © 2026 Gong BI1XJT <BI1XJT@rad1o.cn>\nGPL-3.0-or-later · CW decoding by libmorsedec");
+        "Morse Skimmer %s\nCopyright © 2026 Gong BI1XJT <BI1XJT@rad1o.cn>\nGPL-3.0-or-later · CW decoding by libmorsedec and vail");
     const auto text = wxString::Format(wxGetTranslation(wxString::FromUTF8(details)), wxString::FromUTF8(MS_VERSION));
     auto* layout = new wxBoxSizer(wxVERTICAL);
     const int margin = dialog.FromDIP(12);
@@ -1907,6 +1907,7 @@ private:
         const bool rfChanged = directionChanged || (previousOrigin && *previousOrigin != origin);
         const auto shift = !directionChanged && previousOrigin && *previousOrigin && origin
                            && !isAudioMode(settings_.mode) ? *previousOrigin - origin : 0;
+        receiver_.setDecoderEngine(settings_.misc.engine);
         const bool changed = receiver_.configureDecoder(decoderRange(), decoderLimit(settings_.misc), shift);
         if (rfChanged && !changed) receiver_.reset();
         if (changed || rfChanged) {
@@ -2107,6 +2108,7 @@ private:
 
     void start() {
         if (capturing()) return;
+        receiver_.setDecoderEngine(settings_.misc.engine);
         if (isTciMode(settings_.mode)) {
             connectingTci_ = std::make_unique<TciCapture>(settings_.tci, settings_.mode == ReceiverMode::TciIq);
             message_.clear();

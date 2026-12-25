@@ -553,8 +553,8 @@ msgstr "未收到包含接收频率的 N1MM 电台广播。请检查监听端口
 msgid "About Morse Skimmer"
 msgstr "关于 Morse Skimmer"
 
-msgid "Morse Skimmer %s\nCopyright © 2026 Gong BI1XJT <BI1XJT@rad1o.cn>\nGPL-3.0-or-later · CW decoding by libmorsedec"
-msgstr "Morse Skimmer %s\n版权所有 © 2026 Gong BI1XJT <BI1XJT@rad1o.cn>\nGPL-3.0-or-later · CW 解码由 libmorsedec 提供"
+msgid "Morse Skimmer %s\nCopyright © 2026 Gong BI1XJT <BI1XJT@rad1o.cn>\nGPL-3.0-or-later · CW decoding by libmorsedec and vail"
+msgstr "Morse Skimmer %s\n版权所有 © 2026 Gong BI1XJT <BI1XJT@rad1o.cn>\nGPL-3.0-or-later · CW 解码由 libmorsedec 和 vail 提供"
 
 # License viewer
 msgid "Licenses"
@@ -785,6 +785,9 @@ msgstr "其他"
 
 msgid "Decoder"
 msgstr "解码器"
+
+msgid "Decoder engine"
+msgstr "解码引擎"
 
 msgid "Decoder limit"
 msgstr "解码器数量限制"
@@ -1120,6 +1123,9 @@ msgstr "输入所选无线电控制服务使用的 TCP 端口。"
 
 msgid "Choose which OmniRig instance is connected to the radio."
 msgstr "选择连接到电台的 OmniRig 实例。"
+
+msgid "Choose which CW decoder reads the signals. Changing it restarts decoding."
+msgstr "选择用于解码信号的 CW 解码引擎。更改后将重新开始解码。"
 
 msgid "Use a fixed decoder count or adjust the count based on CPU load."
 msgstr "使用固定的解码器数量，或根据 CPU 负载自动调整。"

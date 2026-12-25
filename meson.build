@@ -39,6 +39,7 @@ if not cpp.has_header_symbol('morsedec.h', 'md_retune_iq', args: ['-I' + morsede
         'older than the revision pinned in subprojects/libmorsedec.wrap. Delete\n' +
         'subprojects/libmorsedec and configure again so Meson fetches that revision.')
 endif
+vail_dep = subproject('vail-decoder').get_variable('vail_dep')
 version = configuration_data()
 version.set('PROJECT_VERSION', meson.project_version())
 parts = meson.project_version().split('-')[0].split('.')
@@ -53,10 +54,11 @@ endif
 audio = dependency('portaudio-2.0', static: mingw or msvc_static)
 sources = files('src/wx_main.cpp', 'src/cairo_display.cpp', 'src/gl_waterfall.cpp',
                 'src/settings.cpp', 'src/settings_ui.cpp', 'src/network.cpp', 'src/sdr_console.cpp')
-receiver_sources = files('src/receiver.cpp', 'src/bandmap_labels.cpp', 'src/desktop_audio.cpp', 'src/tci.cpp')
+receiver_sources = files('src/receiver.cpp', 'src/morsedec_decoder.cpp', 'src/vail_decoder.cpp',
+                         'src/bandmap_labels.cpp', 'src/desktop_audio.cpp', 'src/tci.cpp')
 receiver_sources += files('src/spy_server.cpp')
 boost = dependency('boost', version: '>=1.74')
-deps = [morsedec_dep, cairo, audio, dependency('threads'), boost]
+deps = [morsedec_dep, vail_dep, cairo, audio, dependency('threads'), boost]
 args = []
 link_args = []
 subsystem = 'console'
@@ -172,6 +174,10 @@ test('spy-server', spy_server_test, timeout: 15)
 waterfall_test = executable('test-waterfall', 'tests/waterfall.cpp', link_with: receiver_lib,
                             dependencies: deps, cpp_args: args, link_args: link_args)
 test('waterfall', waterfall_test)
+
+decoder_test = executable('test-decoder', 'tests/decoder.cpp', link_with: receiver_lib,
+                          dependencies: deps, cpp_args: args, link_args: link_args)
+test('decoder', decoder_test, timeout: 240)
 
 if windows
   n1mm_test = executable('test-n1mm', 'tests/n1mm.cpp', 'src/radio.cpp',

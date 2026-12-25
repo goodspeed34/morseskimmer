@@ -3,5 +3,6 @@
 /.libmorse-build-source/
 /subprojects/packagecache/
 /subprojects/libmorsedec/
+/subprojects/vail-decoder/
 /subprojects/.wraplock
 /.cache/

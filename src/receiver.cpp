@@ -62,60 +62,38 @@ void Receiver::clearSpectrum() {
 }
 
 void Receiver::resetDecoders() {
-    if (decoder_ && !md_reset(decoder_))
-        throw std::runtime_error("libmorsedec could not reset the decode session.");
+    if (decoder_) decoder_->reset();
     ++decoderGeneration_;
 }
 
 std::uint64_t Receiver::pinDecoder(int hz) {
-    if (!decoder_ || !decoding_ || !range_ || hz < range_->first || hz >= range_->second ||
-        !md_pin_frequency(decoder_, static_cast<float>(hz))) return 0;
-    const auto count = md_get_channel_count(decoder_);
-    for (std::size_t i = 0; i < count; ++i) {
-        morsedec_channel channel;
-        if (md_get_channel(decoder_, i, &channel) &&
-            (channel.state == MORSEDEC_STATE_LOCKED_PAUSE || channel.state == MORSEDEC_STATE_LOCKED_DECODING))
-            return channel.id;
-    }
-    return 0;
+    if (!decoder_ || !decoding_ || !range_ || hz < range_->first || hz >= range_->second) return 0;
+    return decoder_->pin(hz);
 }
 
 void Receiver::unpinDecoder() {
-    if (decoder_) md_unpin_frequency(decoder_);
+    if (decoder_) decoder_->unpin();
 }
 
 bool Receiver::configureDecoder(DecodeRange range, int capacity, std::int64_t shiftHz) {
     const bool canShift = shiftHz && !isAudioMode(mode_) && range && range_ &&
-                          decoder_ && capacity == capacity_ &&
+                          decoder_ && capacity == capacity_ && selectedEngine_ == engine_ &&
                           range_->first + shiftHz < range->second &&
                           range_->second + shiftHz > range->first;
-    if (!canShift && range == range_ && capacity == capacity_) return false;
-    morsedec_decoder_t* replacement = nullptr;
-    if (range) {
-        morsedec_config config;
-        md_config_init(&config);
-        config.sample_rate = sampleRate_;
-        config.fft_size = 2 * std::lround(sampleRate_ * 0.064);
-        // libmorsedec needs ten FFT bins on either side of a carrier for
-        // tracking and noise measurement. Include those guard bins outside the
-        // requested passband so signals at its edges can be detected.
-        const float guard = 12.0f * sampleRate_ / config.fft_size;
-        const float lowest = isAudioMode(mode_) ? 0.0f : -sampleRate_ / 2.0f;
-        config.min_frequency = std::max(lowest, range->first - guard);
-        config.max_frequency = std::min(sampleRate_ / 2.0f, range->second + guard);
-        config.max_channels = capacity;
-        if (canShift) {
-            if (!md_retune_iq(decoder_, static_cast<double>(shiftHz), config.min_frequency, config.max_frequency))
-                throw std::runtime_error("Could not shift libmorsedec to the new I/Q center.");
-            range_ = range;
-            clearSpectrum();
-            return true;
-        }
-        replacement = isAudioMode(mode_) ? md_new(&config) : md_new_iq(&config);
-        if (!replacement) throw std::runtime_error("Could not initialize libmorsedec for the selected decoder range.");
+    if (!canShift && range == range_ && capacity == capacity_ && selectedEngine_ == engine_) return false;
+    if (canShift) {
+        decoder_->retune(static_cast<double>(shiftHz), range->first, range->second);
+        range_ = range;
+        clearSpectrum();
+        return true;
     }
-    if (decoder_) md_delete(decoder_);
-    decoder_ = replacement;
+    std::unique_ptr<CwDecoder> replacement;
+    if (range) {
+        const DecoderConfig config{!isAudioMode(mode_), sampleRate_, range->first, range->second, capacity};
+        replacement = selectedEngine_ == DecoderEngine::Vail ? makeVailDecoder(config) : makeMorsedecDecoder(config);
+    }
+    decoder_ = std::move(replacement);
+    engine_ = selectedEngine_;
     ++decoderGeneration_;
     range_ = range;
     capacity_ = capacity;
@@ -248,9 +226,8 @@ void Receiver::stop() {
         input_ = nullptr;
     }
     if (transform_) fftwf_destroy_plan(transform_);
-    if (decoder_) md_delete(decoder_);
     transform_ = nullptr;
-    decoder_ = nullptr;
+    decoder_.reset();
     ++decoderGeneration_;
     fftInput_ = std::vector<float>{};
     fftOutput_ = std::vector<float>{};
@@ -305,11 +282,7 @@ bool Receiver::poll() {
         inputLevel_.clipped |= *minimum == minSample || *maximum == maxSample ||
                                low == minSample || high == maxSample;
         if (adjustGain) std::transform(input, end, input, scale);
-        if (decoding_ && decoder_) {
-            const int ok = iq ? md_process_iq_s16(decoder_, input, count)
-                              : md_process_s16(decoder_, input, count);
-            if (!ok) throw std::runtime_error("libmorsedec could not process the audio stream.");
-        }
+        if (decoding_ && decoder_) decoder_->process(input, count);
         analyze(input, count, channels);
         readSamples = true;
     }
@@ -399,24 +372,17 @@ void Receiver::analyze(const std::int16_t* samples, std::size_t count, std::size
 std::vector<Channel> Receiver::channels() const {
     std::vector<Channel> result;
     if (!decoder_ || !decoding_) return result;
-    const auto count = md_get_channel_count(decoder_);
-    result.reserve(count);
-    for (std::size_t i = 0; i < count; ++i) {
-        morsedec_channel state;
-        if (!md_get_channel(decoder_, i, &state)) continue;
-        if (range_ && (state.frequency < range_->first || state.frequency >= range_->second)) continue;
+    decoder_->visitChannels([&](const morsedec_channel& state, const morsedec_character* characters, std::size_t count) {
+        if (range_ && (state.frequency < range_->first || state.frequency >= range_->second)) return;
         Channel channel{};
         channel.id = state.id;
         channel.hz = static_cast<int>(std::lround(state.frequency));
         channel.wpm = static_cast<int>(std::lround(state.wpm));
         channel.state = state.state;
         if (std::isfinite(state.snr)) channel.snr = static_cast<int>(std::lround(state.snr));
-        const morsedec_character* view = nullptr;
-        std::size_t characters = 0;
-        if (md_get_characters(decoder_, state.id, &view, &characters))
-            decodeChannelText(channel, view, characters);
+        decodeChannelText(channel, characters, count);
         result.push_back(std::move(channel));
-    }
+    });
     std::sort(result.begin(), result.end(), [](const auto& a, const auto& b) { return a.hz < b.hz; });
     return result;
 }

@@ -134,6 +134,7 @@ const std::map<wxString, wxString>& tooltips() {
         {"OmniRig rig", "Choose which OmniRig instance is connected to the radio."},
         {"N1MM UDP listen port", "Use the destination port configured for Radio broadcasts in N1MM Logger+."},
         {"N1MM radio", "Choose the radio or VFO number that supplies the receive frequency."},
+        {"Decoder engine", "Choose which CW decoder reads the signals. Changing it restarts decoding."},
         {"Decoder limit", "Use a fixed decoder count or adjust the count based on CPU load."},
         {"Maximum decoders", "Set the maximum number of simultaneous CW decoders."},
         {"Decode only within the selected CW band plan", "Limit decoding to the selected region's CW segments when RF frequency is known."},
@@ -356,6 +357,7 @@ AppSettings readAppSettings(const wxConfigBase& c) {
     s.misc.adaptive = c.ReadBool("/Misc/Adaptive", true);
     s.misc.cwOnly = c.ReadBool("/Misc/CWOnly", false);
     s.misc.disableAnimation = c.ReadBool("/Misc/DisableAnimation", false);
+    if (string("/Misc/DecoderEngine", "") == "vail") s.misc.engine = DecoderEngine::Vail;
     s.misc.language = string("/Misc/Language", "system");
     if (s.misc.language != "system" && s.misc.language != "en" && s.misc.language != "zh_CN")
         s.misc.language = "system";
@@ -427,6 +429,7 @@ void writeAppSettings(wxConfigBase& c, const AppSettings& s) {
     c.Write("/Misc/Adaptive", s.misc.adaptive);
     c.Write("/Misc/CWOnly", s.misc.cwOnly);
     c.Write("/Misc/DisableAnimation", s.misc.disableAnimation);
+    string("/Misc/DecoderEngine", s.misc.engine == DecoderEngine::Vail ? "vail" : "libmorsedec");
     c.Write("/Misc/Language", wxString::FromUTF8(s.misc.language));
 }
 
@@ -763,6 +766,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
 
     Page misc(*book, "Misc");
     misc.section("Decoder");
+    auto* engine = misc.choice("Decoder engine", {"libmorsedec", "vail"}, static_cast<int>(s.misc.engine));
     auto* adaptive = misc.choice("Decoder limit", {"Fixed", "Adaptive (CPU-based)"}, s.misc.adaptive ? 1 : 0);
     auto* limit = misc.number("Maximum decoders", s.misc.maxDecoders, 1, 128);
     auto* cwOnly = misc.check("Decode only within the selected CW band plan", s.misc.cwOnly);
@@ -1007,7 +1011,8 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
                 throw std::runtime_error("Enter the CAT server host.");
             }
             next.misc = {region->GetSelection() + 1, limit->GetValue(), cwOnly->GetValue(),
-                         adaptive->GetSelection() == 1, transitions && transitions->GetValue(), s.misc.language};
+                         adaptive->GetSelection() == 1, transitions && transitions->GetValue(), s.misc.language,
+                         static_cast<DecoderEngine>(engine->GetSelection())};
             next.operatorInfo = {normalizeCall(utf8(call->GetValue())), utf8(name->GetValue().Trim().Trim(false)),
                                  utf8(qth->GetValue().Trim().Trim(false)), normalizeCall(utf8(grid->GetValue()))};
             if (!next.operatorInfo.callsign.empty() && !plausibleCall(next.operatorInfo.callsign)) {

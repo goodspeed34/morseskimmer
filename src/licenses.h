@@ -683,6 +683,8 @@ inline constexpr char kThirdPartyLicenses[] = R"THIRDPARTY(
 - [libmorsedec v0.3.2](https://github.com/goodspeed34/libmorsedec/tree/c021674a4a6804e0aa8c3d55ca031375630db808)
   is linked statically under GPL-3.0-or-later. libmorsedec incorporates MIT-licensed
   SIMDe headers. The pinned source tree contains both notices.
+- [vail 0.2.0](https://github.com/TheRealKamisama/vail-decoder/tree/79f7882826b9acf5cc07b583e9628b8d4f4340f6)
+  is linked statically under GPL-3.0-or-later. The pinned source tree contains its license.
 - [FFTW](https://www.fftw.org/) is used for single-precision FFTs under
   GPL-2.0-or-later. [FFTW MSYS2 source and packaging](https://packages.msys2.org/packages/mingw-w64-x86_64-fftw)
 - [wxWidgets](https://www.wxwidgets.org/) supplies native widgets and the

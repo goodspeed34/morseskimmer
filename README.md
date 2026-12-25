@@ -3,7 +3,10 @@
 Morse Skimmer decodes several amateur-radio CW signals at once from receiver
 audio or SDR I/Q. Click a trace on the waterfall to read that signal's text.
 Decoded callsigns appear on the bandmap and can be sent to a logger as DX spots.
-The decoder is [libmorsedec](https://github.com/goodspeed34/libmorsedec).
+The decoder is [libmorsedec](https://github.com/goodspeed34/libmorsedec) or
+[vail](https://github.com/TheRealKamisama/vail-decoder). Choose one under
+**View → Settings → Misc → Decoder engine**. vail takes more processor time,
+about two threads for 96 kHz of I/Q.
 
 ## Install
 
@@ -60,8 +63,8 @@ Use **View → Transcript Text Size** to change the size of decoded text.
 
 You need a C++17 compiler, Python 3, Meson 0.63 or later, Ninja, wxWidgets
 3.2 or later with OpenGL and networking, Cairo, PortAudio, single-precision
-FFTW3, and Boost 1.74 or later. Meson fetches the pinned libmorsedec revision
-on the first build. See [the wrap file](subprojects/libmorsedec.wrap).
+FFTW3, and Boost 1.74 or later. Meson fetches the pinned libmorsedec and vail
+revisions on the first build. See the wrap files in [subprojects](subprojects).
 
 ### Linux and macOS
 

@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "decoder.h"
 #include "desktop_audio.h"
 #include "spy_server.h"
 #include "tci.h"
 
 #include <fftw3.h>
-#include <morsedec.h>
 #include <portaudio.h>
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -142,6 +143,8 @@ public:
     CaptureSpectrum spectrumInfo() { return playback_ ? playback_->spectrumInfo() : CaptureSpectrum{}; }
     ReceiverBand band() const { return receiverBand(mode_, sampleRate_); }
     void updateCaptureSpectrum(CaptureSpectrum info);
+    // Takes effect at the next configureDecoder() or start().
+    void setDecoderEngine(DecoderEngine engine) { selectedEngine_ = engine; }
     bool configureDecoder(DecodeRange range, int capacity, std::int64_t shiftHz = 0);
     void stop();
     void reset();
@@ -166,7 +169,8 @@ private:
     static constexpr int defaultDisplayHop = 512;
     PaStream* input_ = nullptr;
     std::unique_ptr<DesktopAudioCapture> playback_;
-    morsedec_decoder_t* decoder_ = nullptr;
+    std::unique_ptr<CwDecoder> decoder_;
+    DecoderEngine selectedEngine_ = DecoderEngine::Morsedec, engine_ = DecoderEngine::Morsedec;
     std::uint64_t decoderGeneration_ = 0;
     fftwf_plan transform_ = nullptr;
     ReceiverMode mode_ = ReceiverMode::Audio;
