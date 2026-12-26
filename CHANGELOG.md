@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
+
+- Added native SpyServer input and automatic waterfall level adjustment.
+- Added transcript text sizing and absolute RF frequencies in Band Scope.
+- Improved recognition of directed CQ and repeated-V calls.
 
 - Made vail the default CW decoder for new installations and upgrades. It
   detects weak signals and uses about two CPU threads for 96 kHz of I/Q.

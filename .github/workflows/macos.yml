@@ -29,6 +29,18 @@ jobs:
         with:
           persist-credentials: false
 
+      # Use a snapshot with Intel bottles. Current formulae require long source builds.
+      - name: Select Homebrew formulae for Intel
+        if: matrix.arch == 'x86_64'
+        run: |
+          core="$(brew --repository)/Library/Taps/homebrew/homebrew-core"
+          git init "$core"
+          git -C "$core" remote add origin https://github.com/Homebrew/homebrew-core.git
+          git -C "$core" fetch --depth=1 origin 99fc3d05246bce053fd2d58334c42b2b0393d85c
+          git -C "$core" checkout --detach FETCH_HEAD
+          echo 'HOMEBREW_NO_INSTALL_FROM_API=1' >> "$GITHUB_ENV"
+          echo 'HOMEBREW_NO_INSTALL_UPGRADE=1' >> "$GITHUB_ENV"
+
       - name: Install dependencies
         run: brew install meson ninja pkgconf wxwidgets@3.2 cairo fftw portaudio boost curl dylibbundler
 

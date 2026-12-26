@@ -23,6 +23,13 @@ struct Station {
 
 constexpr int dotSteps = 10;
 
+// Standard distributions vary between libc++ and libstdc++. Use the same
+// 53-bit samples and Marsaglia polar pairs on every test platform.
+double uniform(std::mt19937& random) {
+    const double low = random();
+    return (low + random() * 0x1p32) * 0x1p-64;
+}
+
 std::vector<bool> keying(const std::string& text, double uneven) {
     static const std::map<char, std::string> code{
         {'A', ".-"}, {'B', "-..."}, {'C', "-.-."}, {'D', "-.."}, {'E', "."}, {'K', "-.-"}, {'L', ".-.."},
@@ -30,9 +37,8 @@ std::vector<bool> keying(const std::string& text, double uneven) {
         {'1', ".----"}, {'3', "...--"}, {'5', "....."}};
     std::vector<bool> steps;
     std::mt19937 random{1};
-    std::uniform_real_distribution<double> stray{1 - uneven, 1 + uneven};
     const auto add = [&](int dots, bool down) {
-        steps.insert(steps.end(), static_cast<std::size_t>(std::lround(dots * dotSteps * stray(random))), down);
+        steps.insert(steps.end(), static_cast<std::size_t>(std::lround(dots * dotSteps * (1 - uneven + 2 * uneven * uniform(random)))), down);
     };
     for (const char c : text) {
         if (c == ' ') { add(4, false); continue; }
@@ -58,7 +64,14 @@ public:
 
     std::size_t read(std::int16_t* output, std::size_t frames) override {
         for (std::size_t n = 0; n < frames; ++n) {
-            double i = noise_(random_), q = noise_(random_);
+            double x, y, r2;
+            do {
+                x = 2 * uniform(random_) - 1;
+                y = 2 * uniform(random_) - 1;
+                r2 = x * x + y * y;
+            } while (r2 >= 1 || r2 == 0);
+            const double scale = std::sqrt(-2 * std::log(r2) / r2);
+            double i = y * scale * 20, q = x * scale * 20;
             for (auto& sender : senders_) {
                 const auto step = static_cast<std::size_t>(time_ * sender.station.wpm * dotSteps / 1.2 / rate_);
                 const bool down = sender.steps[step % sender.steps.size()];
@@ -86,7 +99,6 @@ private:
     std::uint64_t time_ = 0;
     std::vector<Sender> senders_;
     std::mt19937 random_{1};
-    std::normal_distribution<double> noise_{0, 20};
 };
 
 void run(Receiver& receiver, double seconds, int rate) {
