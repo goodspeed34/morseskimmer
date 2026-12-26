@@ -1,4 +1,4 @@
-project('vail-decoder', 'c', version: '0.2.0', license: 'GPL-3.0-or-later',
+project('vail-decoder', 'c', version: '1.0.0', license: 'GPL-3.0-or-later',
         meson_version: '>=0.63', default_options: ['c_std=c99', 'warning_level=2'])
 cc = meson.get_compiler('c')
 sources = files('src/fe.c', 'src/iq.c', 'src/filt.c', 'src/sigext.c', 'src/seg.c', 'src/sta.c', 'src/spd.c',

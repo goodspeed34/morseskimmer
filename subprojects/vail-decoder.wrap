@@ -1,6 +1,6 @@
 [wrap-git]
 directory = vail-decoder
 url = https://github.com/TheRealKamisama/vail-decoder.git
-revision = 79f7882826b9acf5cc07b583e9628b8d4f4340f6
+revision = b3b498054f4ea988b0c994cffc5a8023105f7818
 depth = 1
 patch_directory = vail-decoder
