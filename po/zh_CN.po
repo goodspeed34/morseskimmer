@@ -553,8 +553,8 @@ msgstr "未收到包含接收频率的 N1MM 电台广播。请检查监听端口
 msgid "About Morse Skimmer"
 msgstr "关于 Morse Skimmer"
 
-msgid "Morse Skimmer %s\nCopyright © 2026 Gong BI1XJT <BI1XJT@rad1o.cn>\nGPL-3.0-or-later · CW decoding by libmorsedec and vail"
-msgstr "Morse Skimmer %s\n版权所有 © 2026 Gong BI1XJT <BI1XJT@rad1o.cn>\nGPL-3.0-or-later · CW 解码由 libmorsedec 和 vail 提供"
+msgid "Morse Skimmer %s\nCopyright © 2026 Gong BI1XJT <BI1XJT@rad1o.cn>\nGPL-3.0-or-later · Powered by vail"
+msgstr "Morse Skimmer %s\n版权所有 © 2026 Gong BI1XJT <BI1XJT@rad1o.cn>\nGPL-3.0-or-later · 由 vail 提供解码支持"
 
 # License viewer
 msgid "Licenses"

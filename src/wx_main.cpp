@@ -268,7 +268,7 @@ void showLicenses(wxWindow* parent) {
 void showAbout(wxWindow* parent) {
     wxDialog dialog(parent, wxID_ANY, _("About Morse Skimmer"));
     const auto* details = wxTRANSLATE(
-        "Morse Skimmer %s\nCopyright © 2026 Gong BI1XJT <BI1XJT@rad1o.cn>\nGPL-3.0-or-later · CW decoding by libmorsedec and vail");
+        "Morse Skimmer %s\nCopyright © 2026 Gong BI1XJT <BI1XJT@rad1o.cn>\nGPL-3.0-or-later · Powered by vail");
     const auto text = wxString::Format(wxGetTranslation(wxString::FromUTF8(details)), wxString::FromUTF8(MS_VERSION));
     auto* layout = new wxBoxSizer(wxVERTICAL);
     const int margin = dialog.FromDIP(12);
