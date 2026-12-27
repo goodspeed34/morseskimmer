@@ -218,6 +218,19 @@ void verifyLabels() {
               "The CQ preamble introduced a spurious callsign.");
         return result.decodedCalls.front().cq;
     };
+    append("TEST", MORSEDEC_WORD_DICTIONARY);
+    check(decodedCq(), "TEST followed by a callsign was not marked CQ.");
+    append("TEST", MORSEDEC_WORD_DICTIONARY, true);
+    check(!decodedCq(), "A weak TEST marked a call.");
+    append("TEST", MORSEDEC_WORD_PROVISIONAL);
+    check(!decodedCq(), "A provisional TEST marked a call.");
+    append("TEST", MORSEDEC_WORD_DICTIONARY, false, 2);
+    check(!decodedCq(), "TEST carried through a longer break.");
+    append("TEST", MORSEDEC_WORD_DICTIONARY);
+    append("DE", MORSEDEC_WORD_DICTIONARY);
+    check(!decodedCq(), "Standalone TEST carried through an intervening word.");
+    append("TEST", MORSEDEC_WORD_DICTIONARY);
+    check(!decodedCq(true), "TEST marked a weak call.");
     for (const auto qualifier : {"DX", "EU", "TEST", "POTA", "SOTA", "QRP"}) {
         append("CQ", MORSEDEC_WORD_DICTIONARY);
         append(qualifier, MORSEDEC_WORD_GENERIC);

@@ -21,6 +21,7 @@ void decodeChannelText(Channel& channel, const morsedec_character* characters, s
     auto& calls = channel.decodedCalls;
     std::wstring word;
     std::size_t repeatedVs = 0;
+    bool afterTest = false;
     bool classifiedCall = true, classifiedReport = true, clear = true, complete = true, cq = false, de = false;
     channel.text.reserve(count);
     for (std::size_t i = 0; i < count; ++i) {
@@ -42,7 +43,7 @@ void decodeChannelText(Channel& channel, const morsedec_character* characters, s
             channel.callsignSpans.push_back({channel.text.size() - character.word_end - word.size(), word.size()});
         const auto digit = word.find_first_of(L"0123456789");
         if (classifiedCall && !qualifier && digit != std::wstring::npos && word.size() > digit + 1) {
-            const bool cqCall = clear && (cq || vPreamble);
+            const bool cqCall = clear && (cq || vPreamble || afterTest);
             if (clear) {
                 if (!channel.callsigns.empty()) channel.callsigns += L' ';
                 channel.callsigns += word;
@@ -64,6 +65,8 @@ void decodeChannelText(Channel& channel, const morsedec_character* characters, s
                               word == L"59N" || word == L"5N9";
         }
         const bool continues = trusted && character.word_end == 1;
+        // A standalone contest TEST applies only to the very next word.
+        afterTest = continues && word == L"TEST";
         const bool nextDe = continues && word == L"DE";
         cq = continues && (word == L"CQ" || word == L"cq" ||
                            (cq && !de && (qualifier || nextDe)) || (vPreamble && nextDe));
