@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 #include <thread>
 
@@ -72,10 +73,13 @@ bool acceptsCall(ValidationLevel level, const std::string& call, int copies, con
 }
 
 int decoderLimit(MiscSettings settings) {
-    const int maximum = std::clamp(settings.maxDecoders, 1, 128);
+    const int maximum = std::max(settings.maxDecoders, 1);
     if (!settings.adaptive) return maximum;
     const auto cores = std::max(1u, std::thread::hardware_concurrency());
-    return std::min(maximum, static_cast<int>(std::min(cores, 16u) * 8u));
+    constexpr auto maxInt = std::numeric_limits<int>::max();
+    const int adaptiveMaximum = cores > static_cast<unsigned>(maxInt) / 8u
+                                    ? maxInt : static_cast<int>(cores * 8u);
+    return std::min(maximum, adaptiveMaximum);
 }
 
 ReceiverBand filterBand(const AppSettings& settings) {

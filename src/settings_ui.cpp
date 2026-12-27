@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <chrono>
 #include <future>
+#include <limits>
 #include <map>
 #include <stdexcept>
 #include <thread>
@@ -354,7 +355,7 @@ AppSettings readAppSettings(const wxConfigBase& c) {
     s.calls.loggerColors = c.ReadBool("/Calls/LoggerColors", false);
     s.calls.holdSeconds = integer("/Calls/HoldSeconds", s.calls.holdSeconds, 1, maxCallsignHoldSeconds);
     s.misc.region = integer("/Misc/Region", 1, 1, 3);
-    s.misc.maxDecoders = integer("/Misc/MaxDecoders", s.misc.maxDecoders, 1, 128);
+    s.misc.maxDecoders = integer("/Misc/MaxDecoders", s.misc.maxDecoders, 1, std::numeric_limits<int>::max());
     s.misc.adaptive = c.ReadBool("/Misc/Adaptive", true);
     s.misc.cwOnly = c.ReadBool("/Misc/CWOnly", false);
     s.misc.disableAnimation = c.ReadBool("/Misc/DisableAnimation", false);
@@ -770,7 +771,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
     misc.section("Decoder");
     auto* engine = misc.choice("Decoder engine", {"libmorsedec", "vail"}, static_cast<int>(s.misc.engine));
     auto* adaptive = misc.choice("Decoder limit", {"Fixed", "Adaptive (CPU-based)"}, s.misc.adaptive ? 1 : 0);
-    auto* limit = misc.number("Maximum decoders", s.misc.maxDecoders, 1, 128);
+    auto* limit = misc.number("Maximum decoders", s.misc.maxDecoders, 1, std::numeric_limits<int>::max());
     auto* cwOnly = misc.check("Decode only within the selected CW band plan", s.misc.cwOnly);
     auto* region = misc.choice("HF band plan", {"IARU Region 1", "IARU Region 2", "IARU Region 3"},
                                s.misc.region - 1);

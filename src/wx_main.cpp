@@ -721,9 +721,16 @@ private:
     }
 
     bool saveLayout() {
-        SaveGeometry(WindowGeometry(*config_, "Main"));
-        if (scope_) scope_->SaveGeometry(WindowGeometry(*config_, "Scope"));
-        if (calls_) calls_->SaveGeometry(WindowGeometry(*config_, "Calls"));
+        auto mainGeometry = WindowGeometry(*config_, "Main");
+        SaveGeometry(mainGeometry);
+        if (scope_) {
+            auto geometry = WindowGeometry(*config_, "Scope");
+            scope_->SaveGeometry(geometry);
+        }
+        if (calls_) {
+            auto geometry = WindowGeometry(*config_, "Calls");
+            calls_->SaveGeometry(geometry);
+        }
         config_->Write("/Windows/Scope/Visible", visible(scope_));
         config_->Write("/Windows/Calls/Visible", visible(calls_));
         config_->Write("/View/Toolbar", toolbar_->IsShown());

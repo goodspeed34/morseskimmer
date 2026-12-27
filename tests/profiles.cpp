@@ -1,17 +1,37 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../src/profiles.h"
+#include "../src/settings.h"
 #include <wx/init.h>
 #include <wx/utils.h>
 
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
+#include <thread>
 
 namespace {
 namespace fs = std::filesystem;
 
 void check(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
+}
+
+void exerciseDecoderLimit() {
+    MiscSettings settings;
+    settings.adaptive = false;
+    settings.maxDecoders = 256;
+    check(decoderLimit(settings) == 256, "Fixed decoder limit is still capped at 128");
+    settings.maxDecoders = 0;
+    check(decoderLimit(settings) == 1, "Decoder limit must remain positive");
+
+    settings.adaptive = true;
+    settings.maxDecoders = std::numeric_limits<int>::max();
+    const auto cores = std::max(1u, std::thread::hardware_concurrency());
+    constexpr auto maxInt = std::numeric_limits<int>::max();
+    const int expected = cores > static_cast<unsigned>(maxInt) / 8u
+                             ? maxInt : static_cast<int>(cores * 8u);
+    check(decoderLimit(settings) == expected, "Adaptive decoder limit ignores available CPUs");
 }
 
 template<class Error = std::runtime_error, class F> void rejects(F action) {
@@ -114,6 +134,7 @@ void exercise(const fs::path& root) {
 int main() {
     const auto dir = fs::temp_directory_path() / ("morse-profiles-" + std::to_string(wxGetProcessId()));
     try {
+        exerciseDecoderLimit();
         check(fs::create_directory(dir), "Cannot create temporary profile directory");
         try { exercise(dir); }
         catch (...) { fs::remove_all(dir); throw; }
