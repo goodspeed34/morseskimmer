@@ -369,7 +369,7 @@ void Receiver::analyze(const std::int16_t* samples, std::size_t count, std::size
     }
 }
 
-std::vector<Channel> Receiver::channels() const {
+std::vector<Channel> Receiver::channels(bool contextualCq) const {
     std::vector<Channel> result;
     if (!decoder_ || !decoding_) return result;
     decoder_->visitChannels([&](const morsedec_channel& state, const morsedec_character* characters, std::size_t count) {
@@ -380,7 +380,7 @@ std::vector<Channel> Receiver::channels() const {
         channel.wpm = static_cast<int>(std::lround(state.wpm));
         channel.state = state.state;
         if (std::isfinite(state.snr)) channel.snr = static_cast<int>(std::lround(state.snr));
-        decodeChannelText(channel, characters, count);
+        decodeChannelText(channel, characters, count, contextualCq);
         result.push_back(std::move(channel));
     });
     std::sort(result.begin(), result.end(), [](const auto& a, const auto& b) { return a.hz < b.hz; });

@@ -35,6 +35,7 @@ struct CallsSettings {
     std::wstring masterFile;
     bool loggerColors = false;
     int holdSeconds = 60;
+    bool contextualCq = defaultContextualCq;
 };
 
 struct MiscSettings {

@@ -114,7 +114,9 @@ struct Channel {
     std::wstring latestConfidentCall{};
 };
 
-void decodeChannelText(Channel& channel, const morsedec_character* characters, std::size_t count);
+inline constexpr bool defaultContextualCq = false;
+void decodeChannelText(Channel& channel, const morsedec_character* characters, std::size_t count,
+                       bool contextualCq = defaultContextualCq);
 
 struct AudioInput {
     int index;
@@ -156,7 +158,7 @@ public:
     void setInputGainDb(int db);
     bool poll();
     InputLevel inputLevel() const { return inputLevel_; }
-    std::vector<Channel> channels() const;
+    std::vector<Channel> channels(bool contextualCq = defaultContextualCq) const;
     const Spectrum& spectrum() const { return spectrum_; }
     const std::vector<Spectrum>& spectrumFrames() const { return frames_; }
     void setWaterfallRange(WaterfallRange range);

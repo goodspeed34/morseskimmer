@@ -1624,6 +1624,10 @@ private:
         if (visible(scope_)) scopeChart_->Refresh(false);
     }
 
+    void refreshChannels() {
+        updateChannels(receiver_.channels(settings_.calls.contextualCq));
+    }
+
     void updateChannels(std::vector<Channel> next) {
         const auto origin = rfOrigin();
         const auto direction = rfDirection();
@@ -1632,7 +1636,7 @@ private:
             callsGeneration_ = generation;
             callsSeen_.clear();
         }
-        std::map<std::uint64_t, std::map<std::string, std::uint64_t>> nextSeen;
+        decltype(callsSeen_) nextSeen;
         const auto now = std::chrono::steady_clock::now();
         const auto& spots = settings_.network;
         auto* receiverTci = spots.tciSpots && spots.reuseTciForSpots ? receiver_.tci() : nullptr;
@@ -1671,9 +1675,11 @@ private:
                 network_.spot(call, hz, spotSnr, channel.wpm, entry->cq, entry->de);
                 auto& seen = nextSeen[channel.id];
                 const auto prior = seen.find(call);
-                const bool newDecode = prior == seen.end() || entry->lastClearOrdinal > prior->second;
-                if (newDecode) seen[call] = entry->lastClearOrdinal;
-                if (spots.tciSpots && newDecode && (!spots.cqOnly || entry->cq)) {
+                const bool newDecode = prior == seen.end() || entry->lastClearOrdinal > prior->second.ordinal;
+                // A trailing TEST can establish CQ after the call was already seen.
+                const bool upgraded = settings_.calls.contextualCq && !newDecode && entry->cq && !prior->second.cq;
+                if (newDecode || upgraded) seen[call] = {entry->lastClearOrdinal, entry->cq};
+                if (spots.tciSpots && (newDecode || upgraded) && (!spots.cqOnly || entry->cq)) {
                     if (receiverTci) receiverTci->sendSpot(call, hz, spotSnr, channel.wpm, entry->cq, entry->de);
                     else if (!spots.reuseTciForSpots && spotTci_)
                         spotTci_->sendSpot(call, hz, spotSnr, channel.wpm, entry->cq, entry->de);
@@ -2015,7 +2021,7 @@ private:
         const bool changed = receiver_.configureDecoder(decoderRange(), decoderLimit(settings_.misc), shift);
         if (rfChanged && !changed) receiver_.reset();
         if (changed || rfChanged) {
-            updateChannels(receiver_.channels());
+            refreshChannels();
             chart_->refreshOverlay();
         }
     }
@@ -2106,7 +2112,7 @@ private:
                 }
                 if (restart) start();
                 else applyDecodeRange(previousOrigin, previousDirection != rfDirection());
-                updateChannels(receiver_.channels());
+                refreshChannels();
             } catch (const std::exception& error) {
                 stop();
                 updateChannels({});
@@ -2114,7 +2120,7 @@ private:
             }
         }, [this] {
             masterCalls_ = readMasterCalls(settings_.calls);
-            updateChannels(receiver_.channels());
+            refreshChannels();
         }, [this](const RadioSettings& radio) {
 #ifdef _WIN32
             // Let the test be the sole Morse Skimmer listener on this port.
@@ -2417,7 +2423,7 @@ private:
                 settings_.centerHz = hz;
                 try { applyDecodeRange(previousOrigin); }
                 catch (...) { settings_.centerHz = previous; throw; }
-                updateChannels(receiver_.channels());
+                refreshChannels();
                 return {};
             }
             if (name == "SKIMMER/SETT" && atEnd()) {
@@ -2645,7 +2651,7 @@ private:
                         display_.clear();
                         receiver_.reset();
                         applyDecodeRange();
-                        updateChannels(receiver_.channels());
+                        refreshChannels();
                     }
                     chart_->refreshOverlay();
                     status();
@@ -2660,7 +2666,7 @@ private:
                 const auto& frames = receiver_.spectrumFrames();
                 display_.append(receiver_.waterfallBins(), receiver_.waterfallFrames(), plot_.rfCenterHz);
                 if (now >= nextChannelRead_) {
-                    updateChannels(receiver_.channels());
+                    refreshChannels();
                     nextChannelRead_ = now + std::chrono::milliseconds(75);
                 }
                 if (!frames.empty()) {
@@ -2766,7 +2772,11 @@ private:
     wxFrame *scope_ = nullptr, *calls_ = nullptr;
     wxListCtrl* callsList_ = nullptr;
     std::vector<CallsignPresence> callsPresence_;
-    std::map<std::uint64_t, std::map<std::string, std::uint64_t>> callsSeen_;
+    struct SeenCall {
+        std::uint64_t ordinal;
+        bool cq;
+    };
+    std::map<std::uint64_t, std::map<std::string, SeenCall>> callsSeen_;
     std::uint64_t nextCallId_ = 0, callsGeneration_ = 0;
     wxButton* callsQsyButton_ = nullptr;
     wxPanel* transcriptPane_ = nullptr;

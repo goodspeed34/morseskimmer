@@ -11,14 +11,80 @@ namespace {
 // arbitrary text between CQ and a callsign as a qualifier.
 constexpr std::wstring_view cqQualifiers[] = {
     L"DX", L"dx", L"AF", L"AS", L"EU", L"NA", L"OC", L"SA", L"JA", L"USA", L"VK", L"ZL",
-    L"TEST", L"CONTEST", L"FD", L"SS", L"WW", L"WPX", L"NAQP", L"CWT",
+    L"TEST", L"CONTEST", L"FD", L"SS", L"WW", L"WWA", L"WPX", L"NAQP", L"CWT",
     L"QRP", L"QRS", L"POTA", L"SOTA", L"WWFF", L"SKCC", L"FISTS",
     L"160M", L"80M", L"60M", L"40M", L"30M", L"20M", L"17M", L"15M", L"12M", L"10M", L"6M", L"2M"
 };
+
+// Rebuild from one decoder's bounded snapshot. A double space ends an over.
+// Don't carry guesses across channels, retunes that discard text, or revisions.
+class ContestCq {
+public:
+    void observe(const std::wstring& word, bool trusted, bool call, bool report, bool explicitCq, int gap) {
+        // Some live snapshots classify a single unfinished letter as a report.
+        const bool fullReport = trusted && report && word.size() >= 3;
+        const bool afterCall = over_ == Over::Call || over_ == Over::BeforeTest;
+        // A call immediately followed by a report is being addressed.
+        const bool addressed = fullReport && afterCall && overCall_ == candidate_;
+        if (++age_ > maxWords || explicitCq || addressed) reset();
+        if (fullReport || (trusted && call && word != candidate_)) exchange_ = true;
+
+        // Match whole overs only. In "TU K1ABC 5NN 14" K1ABC may be the
+        // next station being worked, not the station holding the frequency.
+        if (!trusted) over_ = Over::Other;
+        if (gap == 2) {
+            if (over_ == Over::Thanks && call) identify(word, false);
+            if (trusted && afterCall && word == L"TEST") identify(overCall_, true);
+            over_ = Over::Start;
+        } else if (over_ == Over::Start && (word == L"TU" || word == L"TNX" || word == L"TKS")) {
+            over_ = Over::Thanks;
+        } else if (over_ == Over::Start && call) {
+            overCall_ = word;
+            over_ = Over::Call;
+        } else if (call && (over_ == Over::Thanks || (over_ == Over::Call && word == overCall_))) {
+            // "TU W1AW TEST" or "W1AW W1AW TEST".
+            overCall_ = word;
+            over_ = Over::BeforeTest;
+        } else {
+            over_ = Over::Other;
+        }
+    }
+
+    bool matches(const std::wstring& call) const { return confirmed_ && candidate_ == call; }
+
+private:
+    static constexpr int maxWords = 32;
+    enum class Over { Start, Thanks, Call, BeforeTest, Other };
+    Over over_ = Over::Start;
+    std::wstring overCall_, candidate_;
+    int age_ = 0;
+    bool confirmed_ = false, exchange_ = false, previousTest_ = false;
+
+    void reset() {
+        candidate_.clear();
+        age_ = 0;
+        confirmed_ = exchange_ = previousTest_ = false;
+    }
+
+    void identify(const std::wstring& call, bool test) {
+        // Two thanks need an intervening contact. A repeated contest
+        // announcement is independent evidence even without an answer.
+        if (candidate_ != call) {
+            candidate_ = call;
+            confirmed_ = false;
+        } else if (exchange_ || previousTest_ || test) {
+            confirmed_ = true;
+        }
+        age_ = 0;
+        previousTest_ = test;
+        exchange_ = false;
+    }
+};
 }
 
-void decodeChannelText(Channel& channel, const morsedec_character* characters, std::size_t count) {
+void decodeChannelText(Channel& channel, const morsedec_character* characters, std::size_t count, bool contextualCq) {
     auto& calls = channel.decodedCalls;
+    ContestCq context;
     std::wstring word;
     std::size_t repeatedVs = 0;
     bool afterTest = false;
@@ -42,8 +108,11 @@ void decodeChannelText(Channel& channel, const morsedec_character* characters, s
         if (classifiedCall && !qualifier)
             channel.callsignSpans.push_back({channel.text.size() - character.word_end - word.size(), word.size()});
         const auto digit = word.find_first_of(L"0123456789");
-        if (classifiedCall && !qualifier && digit != std::wstring::npos && word.size() > digit + 1) {
-            const bool cqCall = clear && (cq || vPreamble || afterTest);
+        const bool isCall = classifiedCall && !qualifier && digit != std::wstring::npos && word.size() > digit + 1;
+        const bool cqCall = isCall && clear && (cq || vPreamble || afterTest);
+        const bool report = classifiedReport || word == L"599" || word == L"5NN" || word == L"59N" || word == L"5N9";
+        if (contextualCq) context.observe(word, trusted, isCall, report, cqCall, character.word_end);
+        if (isCall) {
             if (clear) {
                 if (!channel.callsigns.empty()) channel.callsigns += L' ';
                 channel.callsigns += word;
@@ -59,10 +128,9 @@ void decodeChannelText(Channel& channel, const morsedec_character* characters, s
                 if (clear) old->lastClearOrdinal = character.ordinal;
                 std::rotate(old, old + 1, calls.end());
             }
-        } else if (clear && complete) {
+        } else if (trusted) {
             if (word == L"QRL" || word == L"QRL?") channel.qrl = word;
-            channel.report |= classifiedReport || word == L"599" || word == L"5NN" ||
-                              word == L"59N" || word == L"5N9";
+            channel.report |= report;
         }
         const bool continues = trusted && character.word_end == 1;
         // A standalone contest TEST applies only to the very next word.
@@ -84,6 +152,7 @@ void decodeChannelText(Channel& channel, const morsedec_character* characters, s
     };
     int displayed = 0;
     for (auto call = calls.rbegin(); call != calls.rend(); ++call) {
+        if (context.matches(call->word)) call->cq = true;
         if (displayed < 3) { append(channel.allCalls, *call); ++displayed; }
         if (call->clearCopies >= 2) append(channel.verifiedCalls, *call);
     }

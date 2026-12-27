@@ -992,6 +992,12 @@ msgstr "呼号"
 msgid "Callsign validation"
 msgstr "呼号验证"
 
+msgid "Infer CQ from contest exchanges"
+msgstr "根据比赛通联内容推断 CQ 主叫台"
+
+msgid "Mark a station as CQ on the bandmap and in spots after two matching sign-offs, such as TU W1AW or W1AW TEST. Two thank-yous require evidence of another contact between them."
+msgstr "两次识别到同一电台的结束语（如 TU W1AW 或 W1AW TEST）后，在频段图和上报的 Spot 中将其标记为 CQ。若两次都是致谢语，期间还需识别到另一次通联的迹象。"
+
 msgid "Validation level"
 msgstr "验证级别"
 

@@ -162,6 +162,7 @@ const std::map<wxString, wxString>& tooltips() {
         {"Destination address (IPv4)", "Enter the IPv4 address of the N1MM Logger+ computer."},
         {"Destination port", "Enter the UDP port where N1MM Logger+ listens for spectrum messages."},
         {"Validation level", "Choose how much evidence is required before a decoded callsign is shown as verified."},
+        {"Infer CQ from contest exchanges", "Mark a station as CQ on the bandmap and in spots after two matching sign-offs, such as TU W1AW or W1AW TEST. Two thank-yous require evidence of another contact between them."},
         {"Custom callsign file", "Choose an additional .dta, .scp, or plain-text callsign list."},
         {"Color by", "Color callsign labels by validation confidence or by logger status messages."},
     };
@@ -351,6 +352,7 @@ AppSettings readAppSettings(const wxConfigBase& c) {
     n.destination = string("/Network/Destination", n.destination);
     n.destinationPort = integer("/Network/DestinationPort", n.destinationPort, 1, 65535);
     s.calls.level = static_cast<ValidationLevel>(integer("/Calls/Validation", 1, 0, 3));
+    s.calls.contextualCq = c.ReadBool("/Calls/ContextualCQ", s.calls.contextualCq);
     s.calls.masterFile = c.Read("/Calls/MasterFile", "").ToStdWstring();
     s.calls.loggerColors = c.ReadBool("/Calls/LoggerColors", false);
     s.calls.holdSeconds = integer("/Calls/HoldSeconds", s.calls.holdSeconds, 1, maxCallsignHoldSeconds);
@@ -424,6 +426,7 @@ void writeAppSettings(wxConfigBase& c, const AppSettings& s) {
     string("/Network/Destination", n.destination);
     c.Write("/Network/DestinationPort", static_cast<long>(n.destinationPort));
     c.Write("/Calls/Validation", static_cast<long>(s.calls.level));
+    c.Write("/Calls/ContextualCQ", s.calls.contextualCq);
     c.Write("/Calls/MasterFile", wxString(s.calls.masterFile));
     c.Write("/Calls/LoggerColors", s.calls.loggerColors);
     c.Write("/Calls/HoldSeconds", static_cast<long>(s.calls.holdSeconds));
@@ -882,6 +885,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
         wxDefaultPosition, wxDefaultSize, wxFLP_OPEN | wxFLP_USE_TEXTCTRL);
     database->GetTextCtrl()->SetToolTip(tooltipFor("Custom callsign file"));
     calls.row("Custom callsign file", database);
+    auto* contextualCq = calls.check("Infer CQ from contest exchanges", s.calls.contextualCq);
     calls.section("Super Check Partial");
     auto* scpRow = new wxBoxSizer(wxHORIZONTAL);
     auto* scpTime = new wxStaticText(calls.parent(), wxID_ANY, "");
@@ -1024,7 +1028,8 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
                 throw std::runtime_error("Enter the TCI spot server host.");
             }
             next.calls = {static_cast<ValidationLevel>(validation->GetSelection()),
-                          database->GetPath().ToStdWstring(), colors->GetSelection() == 1, hold->GetValue()};
+                          database->GetPath().ToStdWstring(), colors->GetSelection() == 1, hold->GetValue(),
+                          contextualCq->GetValue()};
             apply(std::move(next));
             return;
         } catch (const std::exception& e) {

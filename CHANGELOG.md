@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added optional contest CQ detection under **Settings → Calls**. It uses
+  repeated station IDs in exchanges and is off by default. Explicit CQ
+  calls now also recognize the WWA qualifier.
 - Added the Configurations menu and manager. Switch between saved setups
   or run multiple receivers in independent windows with separate settings,
   listener ports and window layouts. Use `--config NAME` or `--profiles`

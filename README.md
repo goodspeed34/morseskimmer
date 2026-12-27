@@ -37,6 +37,22 @@ The waterfall adjusts its colors to the noise floor by default. Clear
 **Auto level** under **View → Waterfall Settings** to use a fixed scale.
 Use **View → Transcript Text Size** to change the size of decoded text.
 
+### Contest CQ detection
+
+**View → Settings → Calls → Infer CQ from contest exchanges** is off by
+default. Enable it to mark a station as CQ on the bandmap and in spots when it
+repeatedly identifies itself on the same decoder channel. For example,
+after `JH1FNU 5NN A8` → `TU RM9I` → `9A4NA 5NN A8` → `TU RM9I`, the
+skimmer marks `RM9I`. The other two stations received signal reports.
+
+The skimmer looks for two matching, clearly decoded transmissions within
+32 words. It accepts `TU`, `TNX` or `TKS` followed by a callsign, and contest
+announcements ending in `TEST` such as `RM9I TEST`. Two thank-yous need
+evidence of another contact between them. A conflicting identification or
+32 words without fresh evidence lets the inference expire. Callsign
+validation still applies. Explicit calls such as `CQ WWA W1AW` work with
+the option on or off.
+
 ## Configurations and multiple receivers
 
 Use **Configurations** on the menu bar to keep separate settings for each

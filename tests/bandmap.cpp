@@ -231,7 +231,12 @@ void verifyLabels() {
     check(!decodedCq(), "Standalone TEST carried through an intervening word.");
     append("TEST", MORSEDEC_WORD_DICTIONARY);
     check(!decodedCq(true), "TEST marked a weak call.");
-    for (const auto qualifier : {"DX", "EU", "TEST", "POTA", "SOTA", "QRP"}) {
+    append("CQ", MORSEDEC_WORD_DICTIONARY);
+    append("WWA", MORSEDEC_WORD_GENERIC);
+    check(decodedCq(), "CQ WWA did not mark the following callsign.");
+    append("WWA", MORSEDEC_WORD_GENERIC);
+    check(!decodedCq(), "WWA alone was treated as a CQ.");
+    for (const auto qualifier : {"DX", "EU", "TEST", "WWA", "POTA", "SOTA", "QRP"}) {
         append("CQ", MORSEDEC_WORD_DICTIONARY);
         append(qualifier, MORSEDEC_WORD_GENERIC);
         append("DE", MORSEDEC_WORD_DICTIONARY);
@@ -279,6 +284,110 @@ void verifyLabels() {
     check(!decodedCq(), "A weak run of Vs marked the following callsign as CQ.");
     append("VVV", MORSEDEC_WORD_GENERIC, false, 2);
     check(!decodedCq(), "A run of Vs carried CQ context through a longer break.");
+}
+
+void verifyContestCq() {
+    std::vector<morsedec_character> characters;
+    const auto add = [&](std::string_view word, morsedec_word_type type, int gap, bool weak = false) {
+        for (auto c : word)
+            characters.push_back({static_cast<unsigned char>(c), type, characters.size(), weak, 0, 0});
+        characters.back().word_end = gap;
+    };
+    const auto contact = [&](std::string_view caller) {
+        add(caller, MORSEDEC_WORD_CALLSIGN, 1);
+        add("5NN", MORSEDEC_WORD_REPORT, 1);
+        add("A8", MORSEDEC_WORD_GENERIC, 2);
+    };
+    const auto thanks = [&](std::string_view call) {
+        add("TU", MORSEDEC_WORD_DICTIONARY, 1);
+        add(call, MORSEDEC_WORD_CALLSIGN, 2);
+    };
+    const auto decode = [&] {
+        Channel channel{};
+        decodeChannelText(channel, characters.data(), characters.size(), true);
+        return channel;
+    };
+    const auto expect = [&](std::wstring_view expected) {
+        const auto channel = decode();
+        int marked = 0;
+        for (const auto& call : channel.decodedCalls) {
+            if (!call.cq) continue;
+            check(call.word == expected, "Wrong station marked CQ in a contest exchange.");
+            ++marked;
+        }
+        check(marked == (expected.empty() ? 0 : 1), "Unexpected number of contest CQ stations.");
+    };
+
+    // Decoded 14 MHz exchange. The two stations receiving reports are not the runner.
+    contact("JH1FNU");
+    thanks("RM9I");
+    expect(L"");
+    contact("9A4NA");
+    thanks("RM9I");
+    expect(L"RM9I");
+    Channel off{};
+    decodeChannelText(off, characters.data(), characters.size());
+    const auto on = decode();
+    check(off.verifiedCalls == L"RM9I" && on.verifiedCalls == L"CQ RM9I" &&
+          on.allCalls == L"CQ RM9I 9A4NA JH1FNU" && off.text == on.text &&
+          off.callsignSpans == on.callsignSpans && on.decodedCalls.back().clearCopies == 2,
+          "Contest CQ should default off and preserve verification and the transcript.");
+    const auto original = characters;
+    add("CQ", MORSEDEC_WORD_DICTIONARY, 1);
+    add("W1AW", MORSEDEC_WORD_CALLSIGN, 2);
+    expect(L"W1AW");
+    characters = original;
+    contact("RM9I");
+    expect(L"");
+    characters = original;
+    for (int i = 0; i < 33; ++i) add("R", MORSEDEC_WORD_GENERIC, 2);
+    expect(L"");
+
+    characters.clear();
+    thanks("AH2R");
+    thanks("AH2R");
+    expect(L"");
+    add("I", MORSEDEC_WORD_REPORT, 2);
+    thanks("AH2R");
+    expect(L"");
+    contact("JR2PMT");
+    const auto pending = characters;
+    thanks("AS2R"); // A one-off variation heard on the same 21 MHz channel.
+    expect(L"");
+    for (const auto type : {MORSEDEC_WORD_DICTIONARY, MORSEDEC_WORD_PROVISIONAL}) {
+        characters = pending;
+        add("TU", type, 1, type == MORSEDEC_WORD_DICTIONARY);
+        add("AH2R", MORSEDEC_WORD_CALLSIGN, 2);
+        expect(L"");
+    }
+    characters = pending;
+    add("TU", MORSEDEC_WORD_DICTIONARY, 2);
+    add("AH2R", MORSEDEC_WORD_CALLSIGN, 2);
+    expect(L"");
+    characters = pending;
+    add("TU", MORSEDEC_WORD_DICTIONARY, 1);
+    add("AH2R", MORSEDEC_WORD_CALLSIGN, 2, true);
+    expect(L"");
+    characters = pending;
+    add("TU", MORSEDEC_WORD_DICTIONARY, 1);
+    contact("AH2R");
+    expect(L"");
+    characters = pending;
+    add("TNX", MORSEDEC_WORD_DICTIONARY, 1);
+    add("AH2R", MORSEDEC_WORD_CALLSIGN, 2);
+    expect(L"AH2R");
+
+    characters.clear();
+    add("TU", MORSEDEC_WORD_DICTIONARY, 1);
+    add("XV9T", MORSEDEC_WORD_CALLSIGN, 1);
+    add("TEST", MORSEDEC_WORD_PROSIGN, 2);
+    add("XV9T", MORSEDEC_WORD_CALLSIGN, 1);
+    add("XV9T", MORSEDEC_WORD_CALLSIGN, 1);
+    expect(L"");
+    add("TEST", MORSEDEC_WORD_PROSIGN, 2);
+    expect(L"XV9T");
+    thanks("W1AW");
+    expect(L"");
 }
 
 void verifyScrollingCaption(const SignalDisplay& display, ReceiverBand band, BandmapLayout layout,
@@ -496,6 +605,7 @@ void verifyWaterfallPan() {
 
 void verify() {
     verifyLabels();
+    verifyContestCq();
     verifyAdaptiveWaterfall();
     verifyWaterfallPan();
     SignalDisplay display;
