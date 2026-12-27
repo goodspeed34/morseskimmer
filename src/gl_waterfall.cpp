@@ -120,6 +120,14 @@ void WaterfallCanvas::uploadOverlay(wxSize size, CanvasColors colors) {
     const bool resize = size != overlaySize_ || leftEnd != overlayLeftEnd_ || rightStart != overlayRightStart_;
     if (!overlayDirty_ && !resize && colors == overlayColors_) return;
     if (resize) {
+        if (size != overlaySize_) {
+            auto* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, size.x, size.y);
+            if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
+                cairo_surface_destroy(surface);
+                return;
+            }
+            overlaySurface_.reset(surface);
+        }
         for (const auto& tile : tiles_) glDeleteTextures(1, &tile.texture);
         tiles_.clear();
         const int maxSize = maxTextureSize_;
@@ -144,15 +152,17 @@ void WaterfallCanvas::uploadOverlay(wxSize size, CanvasColors colors) {
         overlayRightStart_ = rightStart;
     }
 
-    auto* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, size.x, size.y);
+    auto* surface = overlaySurface_.get();
     auto* cr = cairo_create(surface);
+    // The previous upload converted these pixels in place. Clear only the
+    // visible strips, or the full window when the start prompt is visible.
+    cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+    for (const auto& tile : tiles_) cairo_rectangle(cr, tile.x, tile.y, tile.width, tile.height);
+    cairo_fill(cr);
+    cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
     overlay_(cr, colors);
     cairo_destroy(cr);
     cairo_surface_flush(surface);
-    if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
-        cairo_surface_destroy(surface);
-        return;
-    }
     auto* data = cairo_image_surface_get_data(surface);
     const int stride = cairo_image_surface_get_stride(surface) / sizeof(std::uint32_t);
     glPixelStorei(GL_UNPACK_ROW_LENGTH, stride);
@@ -171,7 +181,7 @@ void WaterfallCanvas::uploadOverlay(wxSize size, CanvasColors colors) {
                         reinterpret_cast<const Rgba*>(data) + tile.y * stride + tile.x);
     }
     glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-    cairo_surface_destroy(surface);
+    cairo_surface_mark_dirty(surface);
     overlayColors_ = colors;
     overlayDirty_ = false;
 }

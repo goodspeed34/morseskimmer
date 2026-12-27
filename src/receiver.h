@@ -11,10 +11,12 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -118,6 +120,18 @@ inline constexpr bool defaultContextualCq = false;
 void decodeChannelText(Channel& channel, const morsedec_character* characters, std::size_t count,
                        bool contextualCq = defaultContextualCq);
 
+// Only the text-derived fields are reusable. Frequency, state, speed and
+// signal level are read from the decoder on every refresh.
+class ChannelTextCache {
+public:
+    const Channel& read(const morsedec_character* characters, std::size_t count, bool contextualCq);
+
+private:
+    std::vector<morsedec_character> characters_;
+    Channel parsed_{};
+    bool contextualCq_ = false;
+};
+
 struct AudioInput {
     int index;
     std::string name;
@@ -156,7 +170,8 @@ public:
     std::uint64_t decoderGeneration() const { return decoderGeneration_; }
     void setDecoding(bool enabled);
     void setInputGainDb(int db);
-    bool poll();
+    // With a UI budget, yield between blocks and leave unread samples queued.
+    bool poll(std::optional<std::chrono::milliseconds> budget = {});
     InputLevel inputLevel() const { return inputLevel_; }
     std::vector<Channel> channels(bool contextualCq = defaultContextualCq) const;
     const Spectrum& spectrum() const { return spectrum_; }
@@ -167,6 +182,7 @@ public:
     const std::vector<std::uint8_t>& waterfallFrames() const { return waterfallFrames_; }
 
 private:
+    mutable std::unordered_map<std::uint64_t, ChannelTextCache> textCache_;
     static constexpr int defaultFftSize = 4096;
     static constexpr int defaultDisplayHop = 512;
     PaStream* input_ = nullptr;

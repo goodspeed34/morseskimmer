@@ -38,6 +38,7 @@ private:
     int historyHeight_ = 0, maxTextureSize_ = 0;
     std::uint64_t uploadedFrames_ = 0, uploadedRevision_ = 0;
     std::vector<Tile> tiles_;
+    std::unique_ptr<cairo_surface_t, decltype(&cairo_surface_destroy)> overlaySurface_{nullptr, cairo_surface_destroy};
     wxSize overlaySize_;
     int overlayLeftEnd_ = 0, overlayRightStart_ = 0;
     CanvasColors overlayColors_;

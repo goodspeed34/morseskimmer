@@ -63,6 +63,7 @@ void Receiver::clearSpectrum() {
 
 void Receiver::resetDecoders() {
     if (decoder_) decoder_->reset();
+    textCache_.clear();
     ++decoderGeneration_;
 }
 
@@ -93,6 +94,7 @@ bool Receiver::configureDecoder(DecodeRange range, int capacity, std::int64_t sh
         replacement = selectedEngine_ == DecoderEngine::Vail ? makeVailDecoder(config) : makeMorsedecDecoder(config);
     }
     decoder_ = std::move(replacement);
+    textCache_.clear();
     engine_ = selectedEngine_;
     ++decoderGeneration_;
     range_ = range;
@@ -228,6 +230,7 @@ void Receiver::stop() {
     if (transform_) fftwf_destroy_plan(transform_);
     transform_ = nullptr;
     decoder_.reset();
+    textCache_.clear();
     ++decoderGeneration_;
     fftInput_ = std::vector<float>{};
     fftOutput_ = std::vector<float>{};
@@ -242,7 +245,7 @@ void Receiver::stop() {
     waterfallFrames_.clear();
 }
 
-bool Receiver::poll() {
+bool Receiver::poll(std::optional<std::chrono::milliseconds> budget) {
     inputLevel_ = {};
     if (!running()) return false;
     const bool iq = !isAudioMode(mode_);
@@ -265,8 +268,13 @@ bool Receiver::poll() {
         return static_cast<std::int16_t>(std::lround(scaled));
     };
     bool readSamples = false;
+    const auto start = std::chrono::steady_clock::now();
     for (long i = 0; i < blocks; ++i) {
         std::size_t count = displayHop_;
+        if (budget) {
+            if (readSamples && std::chrono::steady_clock::now() - start >= *budget) break;
+            if (decoding_ && decoder_ && !decoder_->readyFor(count)) break;
+        }
         if (playback_) {
             count = playback_->read(input, count);
             if (!count) break;
@@ -324,8 +332,15 @@ void Receiver::analyze(const std::int16_t* samples, std::size_t count, std::size
         count -= take;
         historyCount_ += take;
         if (historyCount_ < fftLength) continue;
-        for (std::size_t j = 0; j < fftLength * channels; ++j)
-            fftInput_[j] = window_[j / channels] * fftHistory_[j] / 32768.0f;
+        if (channels == 2) {
+            for (std::size_t j = 0; j < fftLength; ++j) {
+                fftInput_[2 * j] = window_[j] * fftHistory_[2 * j] / 32768.0f;
+                fftInput_[2 * j + 1] = window_[j] * fftHistory_[2 * j + 1] / 32768.0f;
+            }
+        } else {
+            for (std::size_t j = 0; j < fftLength; ++j)
+                fftInput_[j] = window_[j] * fftHistory_[j] / 32768.0f;
+        }
         fftwf_execute(transform_);
         if (waterfallBins_.count) {
             if (waterfallAutoLevel_) {
@@ -372,17 +387,22 @@ void Receiver::analyze(const std::int16_t* samples, std::size_t count, std::size
 std::vector<Channel> Receiver::channels(bool contextualCq) const {
     std::vector<Channel> result;
     if (!decoder_ || !decoding_) return result;
+    result.reserve(textCache_.size());
+    // Retain only channels present in this snapshot.
+    decltype(textCache_) next;
+    next.reserve(textCache_.size());
     decoder_->visitChannels([&](const morsedec_channel& state, const morsedec_character* characters, std::size_t count) {
         if (range_ && (state.frequency < range_->first || state.frequency >= range_->second)) return;
-        Channel channel{};
+        auto previous = textCache_.extract(state.id);
+        if (!previous.empty()) next.insert(std::move(previous));
+        auto& channel = result.emplace_back(next[state.id].read(characters, count, contextualCq));
         channel.id = state.id;
         channel.hz = static_cast<int>(std::lround(state.frequency));
         channel.wpm = static_cast<int>(std::lround(state.wpm));
         channel.state = state.state;
         if (std::isfinite(state.snr)) channel.snr = static_cast<int>(std::lround(state.snr));
-        decodeChannelText(channel, characters, count, contextualCq);
-        result.push_back(std::move(channel));
     });
+    textCache_ = std::move(next);
     std::sort(result.begin(), result.end(), [](const auto& a, const auto& b) { return a.hz < b.hz; });
     return result;
 }

@@ -129,6 +129,54 @@ struct CallsignPresence {
     std::chrono::steady_clock::time_point lastHeard;
 };
 
+// A busy band can change a few rows on every refresh. Let the native list
+// request just the visible cells instead of deleting and reinserting all rows.
+class CallsignList final : public wxListCtrl {
+public:
+    explicit CallsignList(wxWindow* parent)
+        : wxListCtrl(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxLC_REPORT | wxLC_SINGLE_SEL | wxLC_VIRTUAL) {}
+
+    std::uint64_t idAt(long row) const {
+        return row >= 0 && static_cast<std::size_t>(row) < rows_.size() ? rows_[row].id : 0;
+    }
+
+    void update(const std::vector<CallsignPresence>& calls) {
+        const auto selected = GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+        const auto id = idAt(selected);
+        // Keep the old row IDs until selection has been resolved. Entries can
+        // expire, or move past one another when a frequency changes.
+        long next = wxNOT_FOUND;
+        if (id) {
+            const auto found = std::find_if(calls.begin(), calls.end(), [id](const auto& call) { return call.id == id; });
+            if (found != calls.end()) next = static_cast<long>(found - calls.begin());
+        }
+        if (selected != next && selected != wxNOT_FOUND) SetItemState(selected, 0, wxLIST_STATE_SELECTED);
+        rows_ = calls;
+        if (GetItemCount() != static_cast<long>(rows_.size())) SetItemCount(static_cast<long>(rows_.size()));
+        if (selected != next && next != wxNOT_FOUND) SetItemState(next, wxLIST_STATE_SELECTED, wxLIST_STATE_SELECTED);
+        Refresh(false);
+    }
+
+private:
+    wxString OnGetItemText(long row, long column) const override {
+        if (!idAt(row)) return {};
+        const auto& call = rows_[row];
+        if (column == 1) return wxString(call.call);
+        return wxString::Format("%lld", static_cast<long long>(call.rfHz > 0 ? call.rfHz : call.offset));
+    }
+
+    wxListItemAttr* OnGetItemAttr(long row) const override {
+        if (!idAt(row)) return nullptr;
+        const auto rgb = rows_[row].color;
+        const wxColour color(rgb >> 16, (rgb >> 8) & 255, rgb & 255);
+        attr_.SetTextColour(color.ChangeLightness(wxSystemSettings::GetAppearance().IsDark() ? 165 : 100));
+        return &attr_;
+    }
+
+    std::vector<CallsignPresence> rows_;
+    mutable wxListItemAttr attr_;
+};
+
 void appendTranscriptSegment(Channel& output, const Channel& segment, std::size_t start = 0) {
     if (start == segment.text.size()) return;
     if (!output.text.empty()) output.text += L'\n';
@@ -1787,24 +1835,10 @@ private:
 
     void updateCalls() {
         if (!visible(calls_)) return;
-        long selected = callsList_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
-        const auto id = selected >= 0 ? callsList_->GetItemData(selected) : 0;
         std::sort(callsPresence_.begin(), callsPresence_.end(), [](const auto& a, const auto& b) {
             return std::tie(a.rfHz, a.offset, a.call) < std::tie(b.rfHz, b.offset, b.call);
         });
-        callsList_->Freeze();
-        callsList_->DeleteAllItems();
-        for (const auto& presence : callsPresence_) {
-            const auto frequency = wxString::Format("%lld", static_cast<long long>(
-                presence.rfHz > 0 ? presence.rfHz : presence.offset));
-            const auto row = callsList_->InsertItem(callsList_->GetItemCount(), frequency);
-            callsList_->SetItem(row, 1, wxString(presence.call));
-            const auto color = wxColour(presence.color >> 16, (presence.color >> 8) & 255, presence.color & 255);
-            callsList_->SetItemTextColour(row, color.ChangeLightness(wxSystemSettings::GetAppearance().IsDark() ? 165 : 100));
-            callsList_->SetItemPtrData(row, static_cast<wxUIntPtr>(presence.id));
-            if (id == presence.id) callsList_->SetItemState(row, wxLIST_STATE_SELECTED, wxLIST_STATE_SELECTED);
-        }
-        callsList_->Thaw();
+        callsList_->update(callsPresence_);
         updateQsyControls();
     }
 
@@ -1883,8 +1917,7 @@ private:
                 });
                 scopeChart_->SetToolTip(_("Click near a signal to open its transcript, or Shift-click to pin a frequency."));
             } else {
-                callsList_ = new wxListCtrl(window, wxID_ANY, wxDefaultPosition, wxDefaultSize,
-                                            wxLC_REPORT | wxLC_SINGLE_SEL);
+                callsList_ = new CallsignList(window);
                 callsList_->SetToolTip(_("Activate a row to open its transcript while the signal is still being decoded."));
                 callsList_->InsertColumn(0, _("Frequency (Hz)"), wxLIST_FORMAT_LEFT, 105);
                 callsList_->InsertColumn(1, _("Callsigns"), wxLIST_FORMAT_LEFT, 205);
@@ -2306,7 +2339,7 @@ private:
 
     const CallsignPresence* callPresenceAt(long row) const {
         if (row < 0) return nullptr;
-        const auto id = callsList_->GetItemData(row);
+        const auto id = callsList_->idAt(row);
         const auto found = std::find_if(callsPresence_.begin(), callsPresence_.end(),
                                         [id](const CallsignPresence& item) { return item.id == id; });
         return found != callsPresence_.end() ? &*found : nullptr;
@@ -2660,7 +2693,8 @@ private:
                 }
             }
             syncWaterfallView();
-            if (receiver_.poll()) {
+            // Leave part of the 15 ms timer interval for painting and input, even during catch-up.
+            if (receiver_.poll(std::chrono::milliseconds(10))) {
                 const auto& frames = receiver_.spectrumFrames();
                 display_.append(receiver_.waterfallBins(), receiver_.waterfallFrames(), plot_.rfCenterHz);
                 if (now >= nextChannelRead_) {
@@ -2768,7 +2802,7 @@ private:
     wxBitmap startIcon_, stopIcon_;
     bool shownRunning_ = false;
     wxFrame *scope_ = nullptr, *calls_ = nullptr;
-    wxListCtrl* callsList_ = nullptr;
+    CallsignList* callsList_ = nullptr;
     std::vector<CallsignPresence> callsPresence_;
     std::map<std::uint64_t, std::map<std::string, SeenCall>> callsSeen_;
     std::uint64_t nextCallId_ = 0, callsGeneration_ = 0;

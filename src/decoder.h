@@ -23,6 +23,8 @@ class CwDecoder {
 public:
     using Visitor = std::function<void(const morsedec_channel&, const morsedec_character*, std::size_t)>;
     virtual ~CwDecoder() = default;
+    // Can the next block be submitted without waiting for background decoding?
+    virtual bool readyFor(std::size_t) const { return true; }
     // Signed 16-bit audio, or interleaved I/Q pairs; frames counts samples or pairs.
     virtual void process(const std::int16_t* samples, std::size_t frames) = 0;
     virtual void reset() = 0;

@@ -207,7 +207,25 @@ void verifyLabels() {
     decodeChannelText(ownCall, characters.data(), characters.size());
     check(ownCall.decodedCalls.size() == 1 && ownCall.decodedCalls.front().de && !ownCall.decodedCalls.front().cq,
           "An own-station DE call was not distinguished from a CQ.");
+
+    ChannelTextCache cache;
+    const auto read = [&]() -> const Channel& { return cache.read(characters.data(), characters.size(), false); };
+    check(read().callsigns == L"K1ABC" && read().text == ownCall.text, "An unchanged snapshot lost its call.");
+    characters.back().word_type = MORSEDEC_WORD_PROVISIONAL;
+    check(read().decodedCalls.empty(), "A provisional revision kept a stale call.");
+    characters.back().word_type = MORSEDEC_WORD_CALLSIGN;
+    characters.back().low_snr = 1;
+    check(read().callsigns.empty() && read().decodedCalls.size() == 1, "A weak revision became a clear copy.");
+    characters.back().low_snr = 0;
+    check(read().callsigns == L"K1ABC", "Restored confidence did not validate the call.");
+    ++characters.back().ordinal;
+    check(read().decodedCalls.back().lastClearOrdinal == characters.back().ordinal, "A fresh repeat lost its ordinal.");
+    characters.back().character = 'D';
+    check(read().callsigns == L"K1ABD", "A corrected letter left the old call in the cache.");
+    characters.back().word_end = 0;
+    check(read().decodedCalls.empty(), "A revised word boundary kept a stale call.");
     characters.clear();
+    check(cache.read(nullptr, 0, false).text.empty(), "An empty snapshot retained text.");
 
     const auto decodedCq = [&](bool weakCall = false) {
         append("W1AW", MORSEDEC_WORD_CALLSIGN, weakCall);
@@ -328,6 +346,11 @@ void verifyContestCq() {
     Channel off{};
     decodeChannelText(off, characters.data(), characters.size());
     const auto on = decode();
+    ChannelTextCache cache;
+    check(cache.read(characters.data(), characters.size(), false).verifiedCalls == L"RM9I" &&
+          cache.read(characters.data(), characters.size(), true).verifiedCalls == L"CQ RM9I" &&
+          cache.read(characters.data(), characters.size(), false).verifiedCalls == L"RM9I",
+          "Changing contest CQ mode did not refresh cached calls.");
     check(off.verifiedCalls == L"RM9I" && on.verifiedCalls == L"CQ RM9I" &&
           on.allCalls == L"CQ RM9I 9A4NA JH1FNU" && off.text == on.text &&
           off.callsignSpans == on.callsignSpans && on.decodedCalls.back().clearCopies == 2,

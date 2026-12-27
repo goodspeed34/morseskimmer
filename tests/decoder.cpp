@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../src/receiver.h"
 
+#include <chrono>
 #include <cmath>
 #include <iostream>
 #include <map>
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <thread>
 
 namespace {
 constexpr double pi = 3.14159265358979323846;
@@ -61,6 +63,7 @@ public:
     }
 
     void shift(double hz) { offset_ += hz; }
+    std::uint64_t framesRead() const { return time_; }
 
     std::size_t read(std::int16_t* output, std::size_t frames) override {
         for (std::size_t n = 0; n < frames; ++n) {
@@ -223,6 +226,35 @@ void testList() {
     require(listed({}, 30).empty(), "vail list: it has noise.");
 }
 
+// Enough simultaneous signals to exercise Vail's parallel SNR and shadow passes.
+void testBusyBand() {
+    constexpr int rate = 48000;
+    std::vector<Station> stations;
+    for (int hz = -19500; hz <= 19500; hz += 1000)
+        stations.push_back({"CQ DE K1ABC K1ABC K ", static_cast<double>(hz), 25, 200});
+    Receiver receiver;
+    receiver.setDecoderEngine(DecoderEngine::Vail);
+    auto capture = std::make_unique<KeyedCapture>(stations, true, rate);
+    const auto& source = *capture;
+    receiver.start(-1, ReceiverMode::SdrIq, {{-rate / 2, rate / 2}}, 64, AudioSource::Recording, {}, rate,
+                   std::move(capture));
+    // Poll faster than real time. When a batch is still decoding, the next
+    // poll must be able to resume from the same samples.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (source.framesRead() < 18 * rate) {
+        if (!receiver.poll(std::chrono::milliseconds(0))) {
+            require(std::chrono::steady_clock::now() < deadline, "vail busy band: decoder stopped accepting samples.");
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+    const auto channels = receiver.channels();
+    for (const auto& station : stations) {
+        const auto hz = static_cast<int>(station.hz);
+        requireCall(channels, hz, L"K1ABC", "vail busy band");
+        require(near(channels, hz)->snr.has_value(), "vail busy band: missing SNR at " + std::to_string(hz));
+    }
+}
+
 // What follows a callsign takes nothing from it: neither more text nor silence.
 void testAfterCall() {
     requireCall(listed({{"CQ DE K1ABC K1ABC TEXT ALL WX QTC TEXT ALL WX QTC TEXT ALL WX QTC ", 5000, 30, 30}}, 24),
@@ -267,6 +299,7 @@ int main() {
         test([&, engine = engine, name = name] { testIq(engine, name); });
     }
     test(testList);
+    test(testBusyBand);
     test(testAfterCall);
     test(testSwitch);
     return failures != 0;

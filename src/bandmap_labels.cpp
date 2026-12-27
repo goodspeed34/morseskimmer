@@ -82,6 +82,24 @@ private:
 };
 }
 
+const Channel& ChannelTextCache::read(const morsedec_character* characters, std::size_t count, bool contextualCq) {
+    // A decoder can revise classification, confidence or word boundaries
+    // without changing the letters. Ordinals distinguish fresh repeats.
+    const auto same = [](const morsedec_character& a, const morsedec_character& b) {
+        return a.character == b.character && a.word_type == b.word_type && a.low_snr == b.low_snr &&
+               a.word_end == b.word_end && a.ordinal == b.ordinal;
+    };
+    if (contextualCq_ == contextualCq && characters_.size() == count &&
+        (!count || std::equal(characters_.begin(), characters_.end(), characters, same))) return parsed_;
+
+    parsed_ = {};
+    decodeChannelText(parsed_, characters, count, contextualCq);
+    contextualCq_ = contextualCq;
+    if (count) characters_.assign(characters, characters + count);
+    else characters_.clear();
+    return parsed_;
+}
+
 void decodeChannelText(Channel& channel, const morsedec_character* characters, std::size_t count, bool contextualCq) {
     auto& calls = channel.decodedCalls;
     ContestCq context;

@@ -127,6 +127,9 @@ public:
     // How long the jobs took that wait() waited for.
     double seconds() const { return std::chrono::duration<double>(finished_ - started_).count(); }
 
+    // With no background threads, wait() itself must run the jobs.
+    bool busy() const { return !threads_.empty() && done_.load() < jobs_; }
+
 private:
     using Clock = std::chrono::steady_clock;
 
@@ -191,6 +194,15 @@ public:
         history_.resize(size * historyFrames);
         setRange(config.low, config.high);
         cover();
+    }
+
+    bool readyFor(std::size_t frames) const override {
+        if (!job_.frames || !workers_.busy()) return true;
+        // We can fill the next batch while the last one decodes. Hops vary by
+        // one sample, so use the shortest possible length for future hops.
+        const auto minHop = static_cast<std::size_t>(sampleRate_ * frameSeconds);
+        const auto remaining = vail_iq_hop(frontEnd_.get()) + (batchFrames - batch_.frames - 1) * minHop;
+        return input_.size() / 2 + frames < remaining;
     }
 
     void process(const std::int16_t* samples, std::size_t frames) override {
@@ -514,8 +526,11 @@ private:
         }
     }
 
-    static std::ptrdiff_t characters(const Track& track) {
-        return std::count_if(track.text.begin(), track.text.end(), [](const Letter& letter) { return letter.ch != ' '; });
+    static bool hasEnoughText(const Track& track) {
+        int count = 0;
+        for (const auto& letter : track.text)
+            if (letter.ch != ' ' && ++count >= showCharacters) return true;
+        return false;
     }
 
     // From 0 for a weak signal to 1 for a strong one.
@@ -526,7 +541,7 @@ private:
     // Decides which channels are keyed like Morse.
     void listTracks() {
         const auto isOther = [](const Track& track) {
-            return track.confidence < otherConfidence && characters(track) >= showCharacters;
+            return track.confidence < otherConfidence && hasEnoughText(track);
         };
         std::vector<int> others;
         for (const auto& track : tracks_)
@@ -542,7 +557,7 @@ private:
             const auto reaches = [&](float limit) { return track.confidence >= limit + raised + strongStep * strength(track); };
             if (track.shown) {
                 track.shown = reaches(hideConfidence);
-            } else if (!quiet(track) && track.confidence >= showConfidence + raised && characters(track) >= showCharacters) {
+            } else if (!quiet(track) && track.confidence >= showConfidence + raised && hasEnoughText(track)) {
                 measureSnr(track);
                 if (!reaches(showConfidence)) continue;
                 track.shown = added = true;
@@ -552,8 +567,21 @@ private:
         if (added) findShadows();
     }
 
+    // Between batches the engines are idle and the track list and spectrum history are stable.
+    // Finish each pass before the next one reads its results.
+    template<class Action>
+    void forTracks(Action action) {
+        if (tracks_.size() < 32) {
+            for (auto& track : tracks_) action(track);
+            return;
+        }
+        workers_.start(static_cast<int>(tracks_.size()), [this, action](int i) { action(tracks_[i]); });
+        workers_.wait();
+    }
+
     void findShadows() {
-        for (auto& track : tracks_) {
+        // Compare levels and text only. Each job owns its track's shadow state.
+        forTracks([this](Track& track) {
             if (track.shown && std::any_of(tracks_.begin(), tracks_.end(), [&](const Track& other) {
                     return other.shown && other.level > shadowRatio * track.level && sharesText(track, other);
                 })) {
@@ -565,7 +593,7 @@ private:
                 });
                 track.shadow = 2 * own < shadowCharacters;
             }
-        }
+        });
     }
 
     // Whether most of the newest characters of one channel are in the other's text too, at the same time.
@@ -648,19 +676,24 @@ private:
 
     // Over the history, in nine bins from this one.
     float medianPower(int first) {
-        first = std::clamp(first, 0, bins_ - 9);
-        std::vector<float> powers;
-        for (long frame = std::max(historyStart_ + 1, frame_ - historyFrames + 1); frame <= frame_; frame += 5)
-            for (int bin = first; bin < first + 9; ++bin) powers.push_back(*historyAt(frame, bin));
-        if (powers.empty()) return 0;
-        const auto median = powers.begin() + powers.size() / 2;
-        std::nth_element(powers.begin(), median, powers.end());
+        constexpr int width = 9, stride = 5;
+        first = std::clamp(first, 0, bins_ - width);
+        std::array<float, ((historyFrames + stride - 1) / stride) * width> powers;
+        auto end = powers.begin();
+        for (long frame = std::max(historyStart_ + 1, frame_ - historyFrames + 1); frame <= frame_; frame += stride) {
+            const float* power = historyAt(frame, first);
+            for (int i = 0; i < width; ++i) *end++ = power[i * historyBlock];
+        }
+        if (end == powers.begin()) return 0;
+        const auto median = powers.begin() + (end - powers.begin()) / 2;
+        std::nth_element(powers.begin(), median, end);
         return *median;
     }
 
     void checkTracks() {
-        for (auto& track : tracks_)
+        forTracks([this](Track& track) {
             if ((track.shown || locked(track.state)) && !quiet(track)) measureSnr(track);
+        });
         findShadows();
     }
 

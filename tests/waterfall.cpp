@@ -55,11 +55,32 @@ void testAutoLevel() {
                  defaultAudioSampleRate, std::make_unique<ToneCapture>(0));
     require(silent.poll() && peak(silent) == 0, "Auto level brightened digital silence.");
 }
+
+void testCatchUp() {
+    Receiver whole, sliced;
+    for (auto* receiver : {&whole, &sliced})
+        receiver->start(-1, ReceiverMode::SdrIq, {}, decoderCapacity, AudioSource::Recording, {},
+                        defaultAudioSampleRate, std::make_unique<ToneCapture>(200));
+    require(whole.poll(), "Whole capture failed.");
+    std::vector<Receiver::Spectrum> spectra;
+    std::vector<std::uint8_t> waterfall;
+    // A zero budget yields after one block, including during FFT warmup.
+    for (int i = 0; i < 32; ++i) {
+        require(sliced.poll(std::chrono::milliseconds(0)), "A budgeted capture made no progress.");
+        const auto& frames = sliced.spectrumFrames();
+        spectra.insert(spectra.end(), frames.begin(), frames.end());
+        const auto& pixels = sliced.waterfallFrames();
+        waterfall.insert(waterfall.end(), pixels.begin(), pixels.end());
+    }
+    require(spectra == whole.spectrumFrames() && waterfall == whole.waterfallFrames(),
+            "Yielding between blocks changed the spectrum or waterfall.");
+}
 }
 
 int main() {
     try {
         testAutoLevel();
+        testCatchUp();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
