@@ -78,13 +78,15 @@ void setAlwaysOnTop(wxFrame& window, bool enabled) {
 void styleTranscriptText(wxTextCtrl& control, const std::vector<CallsignSpan>& spans, std::size_t start) {
     const auto end = control.GetLastPosition();
     if (start >= static_cast<std::size_t>(end)) return;
-    control.SetStyle(start, end, wxTextAttr(control.GetForegroundColour()));
+    auto style = control.GetDefaultStyle();
+    style.SetTextColour(control.GetForegroundColour());
+    control.SetStyle(start, end, style);
     const wxColour accent(decodedCallTextColor >> 16, (decodedCallTextColor >> 8) & 255,
                           decodedCallTextColor & 255);
-    const wxTextAttr callsignStyle(accent.ChangeLightness(wxSystemSettings::GetAppearance().IsDark() ? 165 : 100));
+    style.SetTextColour(accent.ChangeLightness(wxSystemSettings::GetAppearance().IsDark() ? 165 : 100));
     for (const auto& span : spans) {
         const auto spanEnd = span.start + span.length;
-        if (spanEnd > start) control.SetStyle(std::max(start, span.start), spanEnd, callsignStyle);
+        if (spanEnd > start) control.SetStyle(std::max(start, span.start), spanEnd, style);
     }
 }
 
@@ -1081,16 +1083,18 @@ private:
     }
 
     void applyTranscriptFont() {
-        const wxFont font(wxFontInfo(transcriptFontSize_).Family(wxFONTFAMILY_TELETYPE));
+        wxFontInfo info(transcriptFontSize_);
+        info.Family(wxFONTFAMILY_TELETYPE);
+#ifdef __WXMSW__
+        // Give RichEdit an explicit fixed-width face, as in the waterfall.
+        info.FaceName("Courier New");
+#endif
+        const wxFont font(info);
         transcriptText_->SetFont(font);
         wxTextAttr style;
         style.SetFont(font);
         transcriptText_->SetDefaultStyle(style);
-        const auto end = transcriptText_->GetLastPosition();
-        if (end > 0) {
-            transcriptText_->SetStyle(0, end, style);
-            styleTranscriptText(*transcriptText_, transcriptSpans_, 0);
-        }
+        styleTranscriptText(*transcriptText_, transcriptSpans_, 0);
         transcriptText_->SetMinSize(wxSize(FromDIP(100), 3 * transcriptText_->GetCharHeight() + FromDIP(8)));
     }
 
