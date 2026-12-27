@@ -39,6 +39,7 @@ private:
     std::uint64_t uploadedFrames_ = 0, uploadedRevision_ = 0;
     std::vector<Tile> tiles_;
     wxSize overlaySize_;
+    int overlayLeftEnd_ = 0, overlayRightStart_ = 0;
     CanvasColors overlayColors_;
     bool overlayDirty_ = true;
     bool reportedError_ = false;

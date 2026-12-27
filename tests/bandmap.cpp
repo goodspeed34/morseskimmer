@@ -2,6 +2,7 @@
 #include "../src/cairo_display.h"
 
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -445,9 +446,45 @@ void verifyAdaptiveWaterfall() {
           "A retune to a non-overlapping span kept the previous history.");
 }
 
+void verifyWaterfallPan() {
+    SignalDisplay cached, reference;
+    const ReceiverBand band{-500, 500, 100};
+    FrequencyView view{2, 66, -256, 8};
+    constexpr int rows = 96; // 150% scaling
+    constexpr WaterfallBins bins{-50, 100, 10};
+    std::vector<std::uint8_t> frames(SignalDisplay::columns * bins.count);
+    for (std::size_t i = 0; i < frames.size(); ++i) frames[i] = static_cast<std::uint8_t>(i * 13);
+    for (auto* display : {&cached, &reference}) {
+        display->configure({});
+        display->append(bins, frames);
+    }
+    cached.project(view, band, rows);
+    for (int pixels : {30, -20, -30, 30, 2, 1, -1, 64, -64}) {
+        view.bottomHz += pixels * view.hzPerPixel;
+        for (auto* display : {&cached, &reference})
+            display->append({-1, 3, bins.hzPerBin}, {40, 80, 200});
+        const auto update = cached.project(view, band, rows);
+        const int expected = pixels % 2 ? rows : std::abs(pixels) * 3 / 2;
+        check(update.count == expected, "Pan updated the wrong number of waterfall rows.");
+        const int first = pixels > 0 ? cached.topRow() : (cached.topRow() + rows - expected) % rows;
+        check(update.first == first, "Pan uploaded the wrong edge of the waterfall.");
+        reference.configure({}); // Force a full projection from the original FFT history.
+        reference.project(view, band, rows);
+        for (int row = 0; row < rows; ++row) {
+            const int physical = (cached.topRow() + row) % rows;
+            check(std::memcmp(cached.pixels() + physical * SignalDisplay::columns,
+                              reference.pixels() + row * SignalDisplay::columns,
+                              SignalDisplay::columns * sizeof(Rgba)) == 0,
+                  "Panning while receiving changed historical or live waterfall pixels.");
+        }
+        check(!cached.project(view, band, rows).count, "An unchanged view reprojected history.");
+    }
+}
+
 void verify() {
     verifyLabels();
     verifyAdaptiveWaterfall();
+    verifyWaterfallPan();
     SignalDisplay display;
     display.configure({50, 50, 50, false});
     const auto band = receiverBand(ReceiverMode::Audio);

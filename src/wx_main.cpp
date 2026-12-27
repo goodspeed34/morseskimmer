@@ -1242,7 +1242,14 @@ private:
         }
         viewedVfoOffset_ = followedVfoOffset();
         frequency.fitToBand(band, viewedVfoOffset_);
-        const auto passband = filterBand(settings_, band);
+        applyWaterfallView();
+        if (visible(scope_)) updateScopeTitle();
+        if (followVfo_ && visible(scope_)) scopeChart_->Refresh(false);
+    }
+
+    void applyWaterfallView() {
+        const auto& frequency = plot_.frequency;
+        const auto passband = filterBand(settings_, waterfallBand_);
         if (plot_.waterfallRight > plot_.left && frequency.bottom > frequency.top) {
             const double halfPixel = frequency.hzPerPixel / 2.0;
             const WaterfallRange range{std::max<double>(passband.low, frequency.bottomHz - halfPixel),
@@ -1253,8 +1260,6 @@ private:
             receiver_.setWaterfallRange({0, 0});
         }
         chart_->setView(plot_, passband);
-        if (visible(scope_)) updateScopeTitle();
-        if (followVfo_ && visible(scope_)) scopeChart_->Refresh(false);
     }
 
     void syncWaterfallView() {
@@ -1275,9 +1280,11 @@ private:
     }
 
     void pan(int pixels) {
-        plot_.frequency.bottomHz += pixels * plot_.frequency.hzPerPixel;
-        updateView(chart_->GetClientSize().x, chart_->GetClientSize().y);
-        chart_->Refresh(false);
+        auto& frequency = plot_.frequency;
+        const int previous = frequency.bottomHz;
+        frequency.bottomHz += pixels * frequency.hzPerPixel;
+        frequency.fitToBand(waterfallBand_, viewedVfoOffset_);
+        if (frequency.bottomHz != previous) applyWaterfallView();
     }
 
     void startPan(const wxMouseEvent& event) {

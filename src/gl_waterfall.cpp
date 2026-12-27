@@ -24,10 +24,10 @@ void initializeTexture() {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 }
 
-void quad(int x, int y, int width, int height, double s0 = 0, double s1 = 1, double t1 = 1) {
+void quad(int x, int y, int width, int height, double s0 = 0, double s1 = 1, double t0 = 0, double t1 = 1) {
     glBegin(GL_QUADS);
-    glTexCoord2d(s0, 0);  glVertex2i(x, y);
-    glTexCoord2d(s1, 0);  glVertex2i(x + width, y);
+    glTexCoord2d(s0, t0); glVertex2i(x, y);
+    glTexCoord2d(s1, t0); glVertex2i(x + width, y);
     glTexCoord2d(s1, t1); glVertex2i(x + width, y + height);
     glTexCoord2d(s0, t1); glVertex2i(x, y + height);
     glEnd();
@@ -69,22 +69,34 @@ void WaterfallCanvas::refreshHistory() {
 
 void WaterfallCanvas::uploadHistory(int height) {
     constexpr int width = SignalDisplay::columns;
+    const bool stale = uploadedRevision_ != display_.revision();
+    const auto rows = display_.project(view_.frequency, passband_, height, view_.rfCenterHz);
     if (!history_) {
         glGenTextures(1, &history_);
         glBindTexture(GL_TEXTURE_2D, history_);
         initializeTexture();
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
     }
     if (historyHeight_ != height) {
         glBindTexture(GL_TEXTURE_2D, history_);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, display_.pixels());
         historyHeight_ = height;
-    } else if (uploadedRevision_ != display_.revision()) {
+    } else if (stale || rows.count == height) {
         glBindTexture(GL_TEXTURE_2D, history_);
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, display_.pixels());
     } else {
         const int written = static_cast<int>(std::min<std::uint64_t>(display_.framesWritten() - uploadedFrames_, width));
-        if (!written) return;
+        if (!written && !rows.count) return;
         glBindTexture(GL_TEXTURE_2D, history_);
+        // A pan and new live columns can arrive in the same paint.
+        if (rows.count) {
+            const int tail = std::min(rows.count, height - rows.first);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, rows.first, width, tail, GL_RGBA, GL_UNSIGNED_BYTE,
+                            display_.pixels() + rows.first * width);
+            if (tail < rows.count)
+                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, rows.count - tail, GL_RGBA, GL_UNSIGNED_BYTE,
+                                display_.pixels());
+        }
         const int recent = std::min(written, display_.nextColumn());
         const int wrapped = written - recent;
         glPixelStorei(GL_UNPACK_ROW_LENGTH, width);
@@ -101,16 +113,21 @@ void WaterfallCanvas::uploadHistory(int height) {
 }
 
 void WaterfallCanvas::uploadOverlay(wxSize size, CanvasColors colors) {
-    if (!overlayDirty_ && size == overlaySize_ && colors == overlayColors_) return;
-    if (size != overlaySize_) {
+    // Only the start prompt covers the history. Once data arrives the overlay
+    // consists of the scroll indicator on the left and ruler/bandmap on the right.
+    const int leftEnd = display_.framesWritten() ? std::clamp(view_.left, 0, size.x) : 0;
+    const int rightStart = leftEnd ? std::clamp(view_.waterfallRight, leftEnd, size.x) : 0;
+    const bool resize = size != overlaySize_ || leftEnd != overlayLeftEnd_ || rightStart != overlayRightStart_;
+    if (!overlayDirty_ && !resize && colors == overlayColors_) return;
+    if (resize) {
         for (const auto& tile : tiles_) glDeleteTextures(1, &tile.texture);
         tiles_.clear();
-        int maxSize = 0;
-        glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxSize);
-        if (!maxSize) return;
+        const int maxSize = maxTextureSize_;
         for (int y = 0; y < size.y; y += maxSize) {
-            for (int x = 0; x < size.x; x += maxSize) {
-                const int width = std::min(maxSize, size.x - x);
+            for (int x = 0; x < size.x;) {
+                if (x == leftEnd) x = rightStart;
+                if (x == size.x) break;
+                const int width = std::min(maxSize, (x < leftEnd ? leftEnd : size.x) - x);
                 const int height = std::min(maxSize, size.y - y);
                 Tile tile{0, x, y, width, height, powerOfTwo(width), powerOfTwo(height)};
                 glGenTextures(1, &tile.texture);
@@ -119,9 +136,12 @@ void WaterfallCanvas::uploadOverlay(wxSize size, CanvasColors colors) {
                 glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, tile.textureWidth, tile.textureHeight,
                              0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
                 tiles_.push_back(tile);
+                x += width;
             }
         }
         overlaySize_ = size;
+        overlayLeftEnd_ = leftEnd;
+        overlayRightStart_ = rightStart;
     }
 
     auto* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, size.x, size.y);
@@ -135,17 +155,17 @@ void WaterfallCanvas::uploadOverlay(wxSize size, CanvasColors colors) {
     }
     auto* data = cairo_image_surface_get_data(surface);
     const int stride = cairo_image_surface_get_stride(surface) / sizeof(std::uint32_t);
-    for (int y = 0; y < size.y; ++y) {
-        auto* input = reinterpret_cast<std::uint32_t*>(data) + y * stride;
-        auto* rgba = reinterpret_cast<Rgba*>(input);
-        for (int x = 0; x < size.x; ++x) {
-            const auto argb = input[x];
-            rgba[x] = {static_cast<std::uint8_t>(argb >> 16), static_cast<std::uint8_t>(argb >> 8),
-                       static_cast<std::uint8_t>(argb), static_cast<std::uint8_t>(argb >> 24)};
-        }
-    }
     glPixelStorei(GL_UNPACK_ROW_LENGTH, stride);
     for (const auto& tile : tiles_) {
+        for (int y = tile.y; y < tile.y + tile.height; ++y) {
+            auto* input = reinterpret_cast<std::uint32_t*>(data) + y * stride;
+            auto* rgba = reinterpret_cast<Rgba*>(input);
+            for (int x = tile.x; x < tile.x + tile.width; ++x) {
+                const auto argb = input[x];
+                rgba[x] = {static_cast<std::uint8_t>(argb >> 16), static_cast<std::uint8_t>(argb >> 8),
+                           static_cast<std::uint8_t>(argb), static_cast<std::uint8_t>(argb >> 24)};
+            }
+        }
         glBindTexture(GL_TEXTURE_2D, tile.texture);
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, tile.width, tile.height, GL_RGBA, GL_UNSIGNED_BYTE,
                         reinterpret_cast<const Rgba*>(data) + tile.y * stride + tile.x);
@@ -195,8 +215,8 @@ void WaterfallCanvas::paint(wxPaintEvent&) {
     const auto view = view_.frequency;
     if (view.bottom > view.top && view_.waterfallRight > view_.left) {
         const int height = std::min(maxTextureSize_, physical(view.bottom) - physical(view.top));
-        display_.project(view, passband_, height, view_.rfCenterHz);
         uploadHistory(height);
+        const double top = static_cast<double>(display_.topRow()) / height;
         const auto spans = display_.historySpans(view_.left, view_.waterfallRight);
         if (spans.front().x > view_.left) {
             glColor4ub(waterfallBackground.red, waterfallBackground.green, waterfallBackground.blue,
@@ -210,7 +230,7 @@ void WaterfallCanvas::paint(wxPaintEvent&) {
             if (!span.count) continue;
             quad(span.x, view.top, span.count, view.bottom - view.top,
                  static_cast<double>(span.first) / SignalDisplay::columns,
-                 static_cast<double>(span.first + span.count) / SignalDisplay::columns);
+                 static_cast<double>(span.first + span.count) / SignalDisplay::columns, top, top + 1);
         }
     }
     glEnable(GL_BLEND);
@@ -220,7 +240,7 @@ void WaterfallCanvas::paint(wxPaintEvent&) {
     for (const auto& tile : tiles_) {
         glBindTexture(GL_TEXTURE_2D, tile.texture);
         quad(tile.x, tile.y, tile.width, tile.height, 0, static_cast<double>(tile.width) / tile.textureWidth,
-             static_cast<double>(tile.height) / tile.textureHeight);
+             0, static_cast<double>(tile.height) / tile.textureHeight);
     }
     glDisable(GL_BLEND);
     glDisable(GL_TEXTURE_2D);

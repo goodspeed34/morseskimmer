@@ -83,19 +83,22 @@ public:
     void setRange(WaterfallRange range, std::int64_t centerHz);
     void append(WaterfallBins bins, const std::vector<std::uint8_t>& frames, std::int64_t centerHz = 0);
     void configure(WaterfallSettings appearance);
-    void project(FrequencyView view, ReceiverBand passband, int rows, std::int64_t centerHz = 0);
+    // Physical texture rows changed by projection, wrapping at the bottom.
+    struct RowUpdate { int first, count; };
+    RowUpdate project(FrequencyView view, ReceiverBand passband, int rows, std::int64_t centerHz = 0);
     void paintOverlay(cairo_t* cr, BandmapLayout layout, ReceiverBand band, const std::vector<Channel>& channels,
                       std::uint64_t selected, bool running, BandmapLabelOptions options = {},
                       CanvasColors colors = {}) const;
     std::array<WaterfallSpan, 2> historySpans(int left, int right) const;
     const Rgba* pixels() const { return pixels_.data(); }
+    int topRow() const { return topRow_; }
     int nextColumn() const { return next_; }
     std::uint64_t framesWritten() const { return framesWritten_; }
     std::uint64_t revision() const { return revision_; }
 
 private:
     struct Projection {
-        double topHz, hzPerRow;
+        double topEdgeHz, spanHz;
         ReceiverBand passband;
         int rows;
         std::int64_t centerHz;
@@ -110,12 +113,13 @@ private:
         std::int64_t centerHz = 0;
     };
     void updateRowSamples(const Column& column);
-    void projectColumn(int column);
+    void projectColumn(int column, int beginRow, int endRow);
 
     std::array<Column, columns> history_;
     std::optional<WaterfallRange> retainedRange_;
     bool absoluteRange_ = false;
     std::vector<Rgba> pixels_;
+    int topRow_ = 0;
     std::optional<Projection> projection_;
     std::vector<RowSample> rowSamples_;
     double rowHzPerBin_ = 0;
