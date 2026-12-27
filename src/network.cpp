@@ -110,12 +110,14 @@ void SkimmerNetwork::configure(NetworkSettings config, OperatorSettings identity
     if (!config.spectrum) udp_.reset();
     else if (udp) udp_ = std::move(udp);
     destination_ = destination;
-    if (identity.callsign != identity_.callsign || config.cqOnly != config_.cqOnly) {
-        recentSpots_.clear();
-        spotHistory_.clear();
-    }
+    if (identity.callsign != identity_.callsign || config.cqOnly != config_.cqOnly) clearDxSpots();
     identity_ = std::move(identity);
     config_ = std::move(config);
+}
+
+void SkimmerNetwork::clearDxSpots() {
+    recentSpots_.clear();
+    spotHistory_.clear();
 }
 
 std::size_t SkimmerNetwork::users() const {

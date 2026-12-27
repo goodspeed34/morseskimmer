@@ -846,7 +846,8 @@ private:
         commands->Append(Tune, _("&Tune at...\tCtrl+F"), _("Enter a frequency in hertz and tune the radio."));
         commands->AppendCheckItem(Blind, _("&Blind Mode"), _("Pause decoding while keeping the waterfall and scope active."));
         commands->Append(Collapse, _("Close &Transcript\tEscape"), _("Close the selected signal transcript."));
-        commands->Append(Clear, _("R&eset Decode Session"), _("Clear decoded signals and restart signal detection."));
+        commands->Append(Clear, _("R&eset Decode Session"),
+                         _("Clear decoded signals, DX spot history and the duplicate cache, then restart signal detection."));
         auto* help = new wxMenu;
         help->Append(DataFolder, _("&Data Folder"), _("Open the folder containing callsign data files."));
         help->AppendSeparator();
@@ -2541,8 +2542,11 @@ private:
                 break;
             case Clear:
             case DeleteLabels:
-                if (action == Clear) { receiver_.reset(); display_.clear(); }
-                else receiver_.resetDecoders();
+                if (action == Clear) {
+                    receiver_.reset();
+                    display_.clear();
+                    network_.clearDxSpots();
+                } else receiver_.resetDecoders();
                 callsPresence_.clear();
                 updateCalls();
                 updateChannels({});

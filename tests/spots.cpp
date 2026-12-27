@@ -35,6 +35,15 @@ void busyBand() {
           spots.accept("K0DX", hz, true, start + 300s), "A fresh re-spot was delayed by suppressed repeats.");
 }
 
+void resetSession() {
+    RecentDxSpots spots;
+    check(spots.accept("W1AW", hz, true, start), "The first spot was lost.");
+    check(!spots.accept("W1AW", hz, true, start + 1s), "A duplicate escaped before reset.");
+    spots.clear();
+    check(spots.accept("W1AW", hz, true, start + 2s), "Reset suppressed the first fresh decode.");
+    check(!spots.accept("W1AW", hz, true, start + 3s), "Reset disabled duplicate filtering.");
+}
+
 void updates() {
     RecentDxSpots spots;
     SeenCall call;
@@ -55,6 +64,7 @@ void updates() {
 int main() {
     try {
         busyBand();
+        resetSession();
         updates();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

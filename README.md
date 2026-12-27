@@ -132,7 +132,9 @@ files untouched.
   repeats of the same call within 100 Hz for five minutes, even on a busy
   band. A CQ upgrade or a new decode more than 100 Hz away can go out
   immediately. After five minutes, a new decode is required for a re-spot.
-  Use `SH/DX` to request up to 50 recent spots.
+  Use `SH/DX` to request up to 50 recent spots. **Reset Decode Session**
+  clears this history and the five-minute duplicate filter without
+  disconnecting Telnet clients. A fresh decode can then be spotted immediately.
 
 ## Build from source
 

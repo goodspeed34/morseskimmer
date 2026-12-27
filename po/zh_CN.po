@@ -162,8 +162,8 @@ msgstr "关闭所选信号的解码文本。"
 msgid "R&eset Decode Session"
 msgstr "重置解码会话(&E)"
 
-msgid "Clear decoded signals and restart signal detection."
-msgstr "清除已解码信号并重新开始信号检测。"
+msgid "Clear decoded signals, DX spot history and the duplicate cache, then restart signal detection."
+msgstr "清除已解码信号、DX 报点历史和去重缓存，然后重新开始信号检测。"
 
 msgid "&Data Folder"
 msgstr "数据文件夹(&D)"

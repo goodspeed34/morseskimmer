@@ -16,6 +16,7 @@ public:
     using Command = std::function<std::string(const std::string&)>;
     void configure(NetworkSettings config, OperatorSettings identity);
     void poll(const Command& command);
+    void clearDxSpots();
     void spot(const std::string& call, std::int64_t hz, int snr, int wpm, bool cq, bool de = false);
     void announceSelection(const std::string& call, std::int64_t hz);
     void spectrum(const Receiver::Spectrum& spectrum, ReceiverBand band, std::int64_t origin, int direction);
