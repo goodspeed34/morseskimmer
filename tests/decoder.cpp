@@ -136,8 +136,8 @@ void testAudio(DecoderEngine engine, const std::string& name) {
         // Both engines give SNR in 500 Hz.
         const double expected = 10 * std::log10(200.0 * 200 / 2 / (20.0 * 20 * 500 / (rate / 2)));
         const auto* weak = near(channels, 1400);
-        require(weak && std::abs(weak->snr - expected) <= 4, name + " audio: the SNR is wrong, " +
-                (weak ? std::to_string(weak->snr) : "missing") + " for " + std::to_string(expected) + " dB.");
+        require(weak && weak->snr && std::abs(*weak->snr - expected) <= 4, name + " audio: the SNR is wrong, " +
+                (weak && weak->snr ? std::to_string(*weak->snr) : "missing") + " for " + std::to_string(expected) + " dB.");
     }
 }
 
@@ -230,7 +230,8 @@ void testAfterCall() {
     const auto channels = listed({{"CQ DE K1ABC K1ABC K" + std::string(60, ' '), 5000, 25, 30}}, 17);
     requireCall(channels, 5000, L"K1ABC", "vail silence after a call");
     const auto snr = near(channels, 5000)->snr;
-    require(std::abs(snr - 20) <= 4, "vail silence after a call: the SNR is wrong, " + std::to_string(snr) + " for 20 dB.");
+    require(snr.has_value(), "vail silence after a call: missing SNR.");
+    require(std::abs(*snr - 20) <= 4, "vail silence after a call: the SNR is wrong, " + std::to_string(*snr) + " for 20 dB.");
 }
 
 void testSwitch() {

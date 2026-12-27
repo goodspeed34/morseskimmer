@@ -15,7 +15,9 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdlib>
+#include <limits>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <system_error>
 #include <thread>
@@ -290,7 +292,7 @@ public:
             channel.id = track->key();
             channel.state = static_cast<morsedec_state>(track->state);
             channel.frequency = static_cast<float>(toHz(track->bin));
-            channel.snr = static_cast<float>(track->snr);
+            channel.snr = track->snr ? static_cast<float>(*track->snr) : std::numeric_limits<float>::quiet_NaN();
             channel.wpm = static_cast<float>(track->wpm);
             channel.character_count = characters.size();
             visit(channel, characters.data(), characters.size());
@@ -322,7 +324,8 @@ private:
         std::uint32_t engine;
         int id; // Unique within one engine.
         long born;
-        int bin = 0, snr = 0, wpm = 0, state = API_STATE_NONE;
+        int bin = 0, wpm = 0, state = API_STATE_NONE;
+        std::optional<int> snr{};
         float confidence = 0, level = 0;
         bool shown = false, shadow = false, seen = false;
         long shownSince = 0, shadowed = 0, changed = 0, dropped = 0;
@@ -517,7 +520,7 @@ private:
 
     // From 0 for a weak signal to 1 for a strong one.
     static float strength(const Track& track) {
-        return std::clamp((static_cast<float>(track.snr) - weakSnr) / (strongSnr - weakSnr), 0.0f, 1.0f);
+        return std::clamp((static_cast<float>(track.snr.value_or(0)) - weakSnr) / (strongSnr - weakSnr), 0.0f, 1.0f);
     }
 
     // Decides which channels are keyed like Morse.

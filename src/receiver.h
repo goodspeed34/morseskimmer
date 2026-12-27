@@ -108,7 +108,7 @@ struct Channel {
     bool report = false;
     morsedec_state state = MORSEDEC_STATE_NONE;
     std::vector<DecodedCall> decodedCalls{};
-    int snr = 0;
+    std::optional<int> snr{};
     std::uint32_t labelColor = 0x19363c;
     std::vector<CallsignSpan> callsignSpans{};
     std::wstring latestConfidentCall{};

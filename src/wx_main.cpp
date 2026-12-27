@@ -150,6 +150,7 @@ struct FrequencyPin {
     std::uint64_t generation;
     std::uint64_t decoderId = 0;
     wxString status;
+    std::optional<int> snr;
     Channel history{};
     std::optional<Channel> current;
     std::map<std::uint64_t, std::wstring> seen;
@@ -1407,6 +1408,7 @@ private:
             const auto origin = rfOrigin();
             if (origin) pin.rfHz = origin + rfDirection() * pin.offset;
         }
+        pin.snr.reset();
         pin.status = _("Waiting for signal");
         const auto anchor = pinnedOffset();
         const auto range = decoderRange();
@@ -1447,6 +1449,7 @@ private:
         }
         if (current && (!pin.current || !current->text.empty())) pin.current = *current;
         if (current && active(*current)) {
+            pin.snr = current->snr;
             pin.status = _("Decoding");
             return;
         }
@@ -1460,6 +1463,7 @@ private:
                 pin.decoderId = id;
                 if (id == candidate->id) {
                     pin.current = *candidate;
+                    pin.snr = candidate->snr;
                     pin.status = _("Decoding");
                 }
             }
@@ -1521,7 +1525,9 @@ private:
         auto state = followVfo_ ? _("Waiting for VFO") : _("No signal selected");
         std::wstring_view latestCall;
         int wpm = 0;
+        std::optional<int> snr;
         if (frequencyPin_) {
+            snr = frequencyPin_->snr;
             frequency = wxString::Format(_("%d Hz"), frequencyPin_->offset);
             state = frequencyPin_->status;
             latestCall = frequencyPin_->history.latestConfidentCall;
@@ -1533,6 +1539,7 @@ private:
         } else if (transcript_) {
             frequency = wxString::Format(_("%d Hz"), transcript_->hz);
             wpm = transcript_->wpm;
+            if (transcriptLive_) snr = transcript_->snr;
             latestCall = transcript_->latestConfidentCall;
             if (latestCall.empty()) latestCall = transcriptHistory_.latestConfidentCall;
             state = transcriptLive_ ? wxGetTranslation(wxString::FromUTF8(channelStateName(transcript_->state)))
@@ -1541,8 +1548,11 @@ private:
         if (rfHz) frequency = wxString::Format(_("%.3f kHz"), rfHz / 1000.0);
         const auto speed = wpm > 0 ? wxString::Format(_("%d WPM"), wpm) : missing;
         const auto call = latestCall.empty() ? missing : wxString(latestCall.data(), latestCall.size());
-        const auto details = wxString::Format(_("Frequency: %s  |  CALL: %s  |  Speed: %s  |  Status: %s"),
-                                              frequency, call, speed, state);
+        const auto details = snr
+            ? wxString::Format(_("Frequency: %s  |  CALL: %s  |  Speed: %s  |  SNR: %d dB  |  Status: %s"),
+                               frequency, call, speed, *snr, state)
+            : wxString::Format(_("Frequency: %s  |  CALL: %s  |  Speed: %s  |  Status: %s"),
+                               frequency, call, speed, state);
         if (details != transcriptDetails_->GetLabel()) {
             transcriptDetails_->SetLabel(details);
             transcriptDetails_->SetToolTip(details);
@@ -1645,15 +1655,16 @@ private:
                 if (entry->cq) channel.verifiedCalls += L"CQ ";
                 channel.verifiedCalls += entry->word;
                 channel.callsigns += entry->word;
-                network_.spot(call, hz, channel.snr, channel.wpm, entry->cq, entry->de);
+                const int spotSnr = channel.snr.value_or(0);
+                network_.spot(call, hz, spotSnr, channel.wpm, entry->cq, entry->de);
                 auto& seen = nextSeen[channel.id];
                 const auto prior = seen.find(call);
                 const bool newDecode = prior == seen.end() || entry->lastClearOrdinal > prior->second;
                 if (newDecode) seen[call] = entry->lastClearOrdinal;
                 if (spots.tciSpots && newDecode && (!spots.cqOnly || entry->cq)) {
-                    if (receiverTci) receiverTci->sendSpot(call, hz, channel.snr, channel.wpm, entry->cq, entry->de);
+                    if (receiverTci) receiverTci->sendSpot(call, hz, spotSnr, channel.wpm, entry->cq, entry->de);
                     else if (!spots.reuseTciForSpots && spotTci_)
-                        spotTci_->sendSpot(call, hz, channel.snr, channel.wpm, entry->cq, entry->de);
+                        spotTci_->sendSpot(call, hz, spotSnr, channel.wpm, entry->cq, entry->de);
                 }
                 callsChanged |= rememberCall(entry->word, channel, hz, generation, now, newDecode);
             }

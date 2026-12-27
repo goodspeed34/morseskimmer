@@ -435,6 +435,10 @@ msgid "%d WPM"
 msgstr "%d 字/分"
 
 #, c-format
+msgid "Frequency: %s  |  CALL: %s  |  Speed: %s  |  SNR: %d dB  |  Status: %s"
+msgstr "频率：%s  |  呼号：%s  |  速度：%s  |  信噪比：%d dB  |  状态：%s"
+
+#, c-format
 msgid "Frequency: %s  |  CALL: %s  |  Speed: %s  |  Status: %s"
 msgstr "频率：%s  |  呼号：%s  |  速度：%s  |  状态：%s"
 
