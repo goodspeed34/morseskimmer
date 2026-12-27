@@ -1,6 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
+
+- Open **Stats** from the toolbar or press **F5** to see CPU and memory
+  usage, active decoders, unique callsigns, CQ stations and session peaks.
+  The window also shows the observed SNR and CW speed ranges.
+- The **DX Cluster** tab shows connected users, spot rates, filtering,
+  cache sizes and history requests. **Reset Decode Session** clears the
+  statistics, spot history and duplicate cache while keeping clients connected.
+- Fixed stale DX spot rebroadcasts and separated duplicate filtering from
+  Telnet history.
+- Improved decoding and interface responsiveness on busy bands, including
+  waterfall panning and updates to the callsign list. The transcript now
+  shows SNR when available.
 
 - Added optional contest CQ detection under **Settings → Calls**. It uses
   repeated station IDs in exchanges and is off by default. Explicit CQ

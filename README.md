@@ -10,12 +10,14 @@ about two threads for 96 kHz of I/Q.
 
 ## Install
 
-- **Windows x64** — Run the installer or extract the portable ZIP and open
-  `MorseSkimmer.exe`. See [Windows build instructions](#windows) to build
-  the executable from source.
+- **Windows x64** — Run the installer from [GitHub Releases](https://github.com/goodspeed34/morseskimmer/releases/latest).
+  See [Windows build instructions](#windows) to build the executable from source.
 - **Linux x86-64** — Build an AppImage with Docker.
   [AppImage build guide](APPIMAGE.md)
-- **macOS** — Build from source using the instructions below.
+- **macOS 15 or later** — Download the `arm64` ZIP for Apple Silicon or
+  `x86_64` ZIP for Intel from [GitHub Releases](https://github.com/goodspeed34/morseskimmer/releases/latest).
+  Extract the ZIP and move **Morse Skimmer.app** to Applications. The apps
+  are ad hoc signed and have no Apple notarization.
 
 See the [changelog](CHANGELOG.md) for release notes.
 
