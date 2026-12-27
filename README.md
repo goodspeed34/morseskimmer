@@ -128,6 +128,11 @@ files untouched.
   spectrum data to N1MM Logger+. To send spots, set your station callsign on
   the **Operator** tab and supply the receive frequency through your radio
   connection or the center frequency setting.
+  The Telnet feed sends newly validated calls and CQ upgrades. It suppresses
+  repeats of the same call within 100 Hz for five minutes, even on a busy
+  band. A CQ upgrade or a new decode more than 100 Hz away can go out
+  immediately. After five minutes, a new decode is required for a re-spot.
+  Use `SH/DX` to request up to 50 recent spots.
 
 ## Build from source
 

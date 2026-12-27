@@ -110,7 +110,10 @@ void SkimmerNetwork::configure(NetworkSettings config, OperatorSettings identity
     if (!config.spectrum) udp_.reset();
     else if (udp) udp_ = std::move(udp);
     destination_ = destination;
-    if (identity.callsign != identity_.callsign || config.cqOnly != config_.cqOnly) spots_.clear();
+    if (identity.callsign != identity_.callsign || config.cqOnly != config_.cqOnly) {
+        recentSpots_.clear();
+        spotHistory_.clear();
+    }
     identity_ = std::move(identity);
     config_ = std::move(config);
 }
@@ -267,13 +270,13 @@ void SkimmerNetwork::line(Client& client, const Command& command) {
     std::string verb;
     arguments >> verb;
     if (verb == "SH/DX" || verb == "SHOW/DX") {
-        int count = static_cast<int>(spots_.size());
+        int count = static_cast<int>(spotHistory_.size());
         if (!(arguments >> std::ws).eof() &&
             (!(arguments >> count) || count < 1 || !(arguments >> std::ws).eof())) {
             queue(client, "Usage: SH/DX [count]\r\n");
         } else {
-            for (auto spot = spots_.rbegin(); spot != spots_.rend() && count-- > 0; ++spot)
-                queue(client, spot->history);
+            for (auto spot = spotHistory_.rbegin(); spot != spotHistory_.rend() && count-- > 0; ++spot)
+                queue(client, *spot);
         }
     } else if (line == "SET/DX" || line == "SET/NODX" || line == "UNSET/DX") {
         client.receiveSpots = line == "SET/DX";
@@ -294,10 +297,7 @@ void SkimmerNetwork::line(Client& client, const Command& command) {
 
 void SkimmerNetwork::spot(const std::string& call, std::int64_t hz, int snr, int wpm, bool cq, bool de) {
     if (!listener_ || identity_.callsign.empty() || hz <= 0 || (config_.cqOnly && !cq)) return;
-    const auto now = Clock::now();
-    for (const auto& prior : spots_)
-        if (prior.call == call && std::abs(prior.hz - hz) <= 100 &&
-            now - prior.sent < std::chrono::minutes(5) && (prior.cq || !cq)) return;
+    if (!recentSpots_.accept(call, hz, cq, Clock::now())) return;
     const auto stamp = wxDateTime::Now();
     const auto utc = stamp.Format("%H%M", wxDateTime::UTC).ToStdString() + "Z";
     const char* role = cq ? "CQ" : (de ? "DE" : "");
@@ -319,8 +319,8 @@ void SkimmerNetwork::spot(const std::string& call, std::int64_t hz, int snr, int
     history << std::right << std::setw(8) << std::fixed << std::setprecision(1) << hz / 1000.0
             << "  " << std::left << std::setw(11) << call << ' ' << historyDate(stamp)
             << ' ' << utc << ' ' << comment.str() << "\r\n";
-    spots_.push_back({call, history.str(), hz, now, cq});
-    if (spots_.size() > 50) spots_.pop_front();
+    spotHistory_.push_back(history.str());
+    if (spotHistory_.size() > 50) spotHistory_.pop_front();
     const auto line = out.str();
     for (auto& client : clients_) if (client.login == Login::Active && !client.closing && client.receiveSpots)
         queue(client, line);

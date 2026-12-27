@@ -2,6 +2,7 @@
 #pragma once
 
 #include "settings.h"
+#include "spot_filter.h"
 
 #include <wx/socket.h>
 #include <chrono>
@@ -34,12 +35,6 @@ private:
         bool closing = false, failed = false, afterCr = false, receiveSpots = true;
         Clock::time_point connected = Clock::now();
     };
-    struct Spot {
-        std::string call, history;
-        std::int64_t hz;
-        Clock::time_point sent;
-        bool cq;
-    };
 
     void input(Client& client, unsigned char ch, const Command& command);
     void line(Client& client, const Command& command);
@@ -52,6 +47,7 @@ private:
     std::unique_ptr<wxDatagramSocket> udp_;
     wxIPV4address destination_;
     std::vector<Client> clients_;
-    std::deque<Spot> spots_;
+    RecentDxSpots recentSpots_;
+    std::deque<std::string> spotHistory_;
     Clock::time_point nextSpectrum_;
 };

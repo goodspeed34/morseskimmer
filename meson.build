@@ -164,6 +164,9 @@ bandmap_test = executable('test-bandmap', 'tests/bandmap.cpp', 'src/cairo_displa
                           link_args: mingw ? ['-static'] : [])
 test('bandmap', bandmap_test)
 
+spots_test = executable('test-spots', 'tests/spots.cpp', link_args: link_args)
+test('spots', spots_test)
+
 profiles_test = executable('test-profiles', 'tests/profiles.cpp', 'src/profiles.cpp', 'src/settings.cpp',
                            dependencies: deps, cpp_args: args, link_args: link_args)
 test('profiles', profiles_test)

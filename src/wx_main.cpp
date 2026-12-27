@@ -1672,13 +1672,11 @@ private:
                 channel.verifiedCalls += entry->word;
                 channel.callsigns += entry->word;
                 const int spotSnr = channel.snr.value_or(0);
-                network_.spot(call, hz, spotSnr, channel.wpm, entry->cq, entry->de);
-                auto& seen = nextSeen[channel.id];
-                const auto prior = seen.find(call);
-                const bool newDecode = prior == seen.end() || entry->lastClearOrdinal > prior->second.ordinal;
-                // A trailing TEST can establish CQ after the call was already seen.
-                const bool upgraded = settings_.calls.contextualCq && !newDecode && entry->cq && !prior->second.cq;
-                if (newDecode || upgraded) seen[call] = {entry->lastClearOrdinal, entry->cq};
+                const auto change = nextSeen[channel.id][call].observe(entry->lastClearOrdinal, entry->cq);
+                const bool newDecode = change == SeenCall::Change::Decode;
+                if (change != SeenCall::Change::None)
+                    network_.spot(call, hz, spotSnr, channel.wpm, entry->cq, entry->de);
+                const bool upgraded = settings_.calls.contextualCq && change == SeenCall::Change::CqUpgrade;
                 if (spots.tciSpots && (newDecode || upgraded) && (!spots.cqOnly || entry->cq)) {
                     if (receiverTci) receiverTci->sendSpot(call, hz, spotSnr, channel.wpm, entry->cq, entry->de);
                     else if (!spots.reuseTciForSpots && spotTci_)
@@ -2772,10 +2770,6 @@ private:
     wxFrame *scope_ = nullptr, *calls_ = nullptr;
     wxListCtrl* callsList_ = nullptr;
     std::vector<CallsignPresence> callsPresence_;
-    struct SeenCall {
-        std::uint64_t ordinal;
-        bool cq;
-    };
     std::map<std::uint64_t, std::map<std::string, SeenCall>> callsSeen_;
     std::uint64_t nextCallId_ = 0, callsGeneration_ = 0;
     wxButton* callsQsyButton_ = nullptr;
