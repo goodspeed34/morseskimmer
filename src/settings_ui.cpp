@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "settings_ui.h"
 #include "message_box.h"
+#include "profiles.h"
 
 #include <wx/wx.h>
 #include <wx/confbase.h>
@@ -899,30 +900,19 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
     refreshScpTime();
     scpUpdate->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) {
         try {
+            const auto path = std::filesystem::u8path(scpFile.ToStdString(wxConvUTF8));
+            FileLock lock(path.parent_path() / "SuperCheckPartial.lock");
+            if (!lock.held()) throw std::runtime_error("Another instance is updating the callsign database.");
             wxProgressDialog progress(_("Super Check Partial"), _("Downloading callsigns..."), 100, &dialog,
                                       wxPD_APP_MODAL | wxPD_AUTO_HIDE);
             auto future = std::async(std::launch::async, downloadScp);
             while (future.wait_for(std::chrono::milliseconds(100)) != std::future_status::ready)
                 progress.Pulse();
             const auto data = future.get();
-            const auto staged = scpFile + ".download.scp";
-            {
-                wxTempFile file(staged);
-                if (!file.IsOpened() || !file.Write(data.data(), data.size()) || !file.Commit())
-                    throw std::runtime_error("Could not save the downloaded callsign file.");
-            }
-            try {
-                const auto path = std::filesystem::u8path(staged.ToStdString(wxConvUTF8));
-                if (loadMasterCalls(path).size() < 1000)
+            publishFile(path, data.data(), data.size(), [](const auto& staged) {
+                if (loadMasterCalls(staged).size() < 1000)
                     throw std::runtime_error("The download did not contain a complete Super Check Partial list.");
-                wxTempFile file(scpFile);
-                if (!file.IsOpened() || !file.Write(data.data(), data.size()) || !file.Commit())
-                    throw std::runtime_error("Could not install the Super Check Partial file.");
-                wxRemoveFile(staged);
-            } catch (...) {
-                wxRemoveFile(staged);
-                throw;
-            }
+            });
             callsUpdated();
             refreshScpTime();
         } catch (const std::exception& error) {
@@ -973,7 +963,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
                 next.spyServer.centerHz = static_cast<std::uint32_t>(frequency);
             }
             const bool console = next.mode == ReceiverMode::SdrConsole;
-            if (consoleHost) {
+            if (consoleHost && consolePath) {
                 next.sdrConsole.host = consoleHost->GetValue().Trim().Trim(false).ToStdWstring();
                 next.sdrConsole.port = static_cast<unsigned short>(consolePort->GetValue());
                 next.sdrConsole.listener = static_cast<unsigned short>(consoleListener->GetValue());

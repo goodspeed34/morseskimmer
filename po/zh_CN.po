@@ -1302,3 +1302,190 @@ msgstr "数字增益  %+d dB"
 
 msgid "Could not save input gain."
 msgstr "无法保存输入增益。"
+
+# Configurations and multi-instance startup
+msgid "Confi&gurations"
+msgstr "配置(&G)"
+
+msgid "Configurations"
+msgstr "配置"
+
+msgid "Default"
+msgstr "默认配置"
+
+msgid "%s (running)"
+msgstr "%s（运行中）"
+
+msgid "&Switch To"
+msgstr "切换到(&S)"
+
+msgid "Open in &New Window"
+msgstr "在新窗口打开(&N)"
+
+msgid "&Clone..."
+msgstr "克隆(&C)..."
+
+msgid "Clone &From..."
+msgstr "从其他配置克隆(&F)..."
+
+msgid "&Rename..."
+msgstr "重命名(&R)..."
+
+msgid "Rese&t..."
+msgstr "重置(&T)..."
+
+msgid "&Delete..."
+msgstr "删除(&D)..."
+
+msgid "&New Configuration..."
+msgstr "新建配置(&N)..."
+
+msgid "&Manage Configurations..."
+msgstr "管理配置(&M)..."
+
+msgid "Configuration Manager"
+msgstr "配置管理器"
+
+msgid "Configuration"
+msgstr "配置名称"
+
+msgid "Telnet"
+msgstr "Telnet"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Off"
+msgstr "关闭"
+
+msgid "Current"
+msgstr "当前"
+
+msgid "Running"
+msgstr "运行中"
+
+msgid "Available"
+msgstr "空闲"
+
+msgid "Select one or more configurations to open in separate windows."
+msgstr "选择一个或多个配置，每个配置将在独立窗口中打开。"
+
+msgid "&New..."
+msgstr "新建(&N)..."
+
+msgid "Open &Selected"
+msgstr "启动所选配置(&S)"
+
+msgid "Close"
+msgstr "关闭"
+
+msgid " - Copy"
+msgstr " - 副本"
+
+msgid " - Copy %u"
+msgstr " - 副本 %u"
+
+msgid "Receiver and CAT settings will be copied. Network outputs and Telnet\nwill be disabled and the password cleared.\n\nConfiguration name"
+msgstr "将复制接收机和 CAT 设置。新配置将关闭网络输出和 Telnet，\n并清空 Telnet 密码。\n\n配置名称"
+
+msgid "Configuration name"
+msgstr "配置名称"
+
+msgid "Clone Configuration"
+msgstr "克隆配置"
+
+msgid "Rename Configuration"
+msgstr "重命名配置"
+
+msgid "New Configuration"
+msgstr "新建配置"
+
+msgid "Source configuration"
+msgstr "源配置"
+
+msgid "Clone Into Configuration"
+msgstr "从其他配置克隆"
+
+msgid "Create configuration \"%s\"?"
+msgstr "是否创建配置“%s”？"
+
+msgid "Delete configuration \"%s\" and its settings?"
+msgstr "确定要删除配置“%s”及其全部设置吗？"
+
+msgid "Reset \"%s\" to factory settings?"
+msgstr "确定要将配置“%s”恢复为出厂设置吗？"
+
+msgid "Replace \"%s\" with settings from \"%s\"?\n\nNetwork outputs and Telnet will be disabled and the password cleared."
+msgstr "确定要覆盖配置“%s”，改用“%s”的设置吗？\n\n目标配置将关闭网络输出和 Telnet，并清空 Telnet 密码。"
+
+msgid "Stop receiving and load the new configuration?"
+msgstr "是否停止当前接收并加载新配置？"
+
+msgid "Could not save the window layout. Close anyway?"
+msgstr "无法保存窗口布局。仍要关闭窗口吗？"
+
+msgid "Could not open Telnet on %s:%d. Check the address or choose another port."
+msgstr "无法在 %s:%d 上启动 Telnet 服务。请检查地址或选择其他端口。"
+
+msgid "Another instance is updating the callsign database."
+msgstr "另一个实例正在更新呼号数据库。"
+
+msgid "This configuration is already in use."
+msgstr "此配置已被其他实例占用。"
+
+msgid "This configuration no longer exists."
+msgstr "此配置已不存在。"
+
+msgid "Could not start a new instance."
+msgstr "无法启动新实例。"
+
+msgid "Could not read the configuration file."
+msgstr "无法读取配置文件。"
+
+msgid "Enter a configuration name of 1 to 64 printable characters."
+msgstr "请输入由 1 至 64 个可打印字符组成的配置名称。"
+
+msgid "A configuration with this name already exists."
+msgstr "同名配置已存在。"
+
+msgid "Configurations are busy. Please try again."
+msgstr "配置正由其他实例修改，请稍后重试。"
+
+msgid "Could not create a temporary file."
+msgstr "无法创建临时文件。"
+
+msgid "Could not write the temporary file."
+msgstr "无法写入临时文件。"
+
+msgid "Invalid configuration identifier."
+msgstr "配置标识无效。"
+
+msgid "Invalid configuration directory."
+msgstr "配置目录无效。"
+
+msgid "No unused listener port is available."
+msgstr "没有可用的监听端口。"
+
+msgid "The default configuration cannot be deleted."
+msgstr "无法删除默认配置。"
+
+msgid "Choose only one configuration at startup."
+msgstr "启动时只能指定一个配置。"
+
+msgid "Use --config NAME, -c NAME, --profile NAME or --profiles."
+msgstr "请使用 --config 名称、-c 名称、--profile 名称或 --profiles。"
+
+msgid "Enter a configuration name."
+msgstr "请输入配置名称。"
+
+msgid "No other configuration is available."
+msgstr "没有其他可用配置。"
+
+msgid "%s (unavailable)"
+msgstr "%s（不可用）"
+
+msgid "Unavailable"
+msgstr "不可用"
+
+msgid "Could not stage a file for the XDG directory."
+msgstr "无法在 XDG 目录中准备要导入的临时文件。"

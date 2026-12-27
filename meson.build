@@ -53,7 +53,8 @@ if mingw
 endif
 audio = dependency('portaudio-2.0', static: mingw or msvc_static)
 sources = files('src/wx_main.cpp', 'src/cairo_display.cpp', 'src/gl_waterfall.cpp',
-                'src/settings.cpp', 'src/settings_ui.cpp', 'src/network.cpp', 'src/sdr_console.cpp')
+                'src/profiles.cpp', 'src/profile_ui.cpp', 'src/settings.cpp', 'src/settings_ui.cpp',
+                'src/network.cpp', 'src/sdr_console.cpp')
 receiver_sources = files('src/receiver.cpp', 'src/morsedec_decoder.cpp', 'src/vail_decoder.cpp',
                          'src/bandmap_labels.cpp', 'src/desktop_audio.cpp', 'src/tci.cpp')
 receiver_sources += files('src/spy_server.cpp')
@@ -162,6 +163,10 @@ bandmap_test = executable('test-bandmap', 'tests/bandmap.cpp', 'src/cairo_displa
                           cpp_args: bandmap_args,
                           link_args: mingw ? ['-static'] : [])
 test('bandmap', bandmap_test)
+
+profiles_test = executable('test-profiles', 'tests/profiles.cpp', 'src/profiles.cpp',
+                           dependencies: deps, cpp_args: args, link_args: link_args)
+test('profiles', profiles_test)
 
 tci_test = executable('test-tci', 'tests/tci.cpp', link_with: receiver_lib,
                       dependencies: deps, cpp_args: args, link_args: link_args)

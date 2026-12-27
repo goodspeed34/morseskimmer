@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Added the Configurations menu and manager. Switch between saved setups
+  or run multiple receivers in independent windows with separate settings,
+  listener ports and window layouts. Use `--config NAME` or `--profiles`
+  to select a setup or open the manager.
+- Protected configuration writes and shared callsign updates across
+  instances. Telnet startup errors now identify the address and port.
+
 ## 0.4.0
 
 - Added native SpyServer input and automatic waterfall level adjustment.

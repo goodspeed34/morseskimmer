@@ -3,6 +3,7 @@
 #include "version.h"
 
 #include <wx/datetime.h>
+#include <wx/intl.h>
 #include <algorithm>
 #include <cmath>
 #include <ctime>
@@ -78,7 +79,10 @@ void SkimmerNetwork::configure(NetworkSettings config, OperatorSettings identity
         flags |= wxSOCKET_REUSEADDR;
 #endif
         listener = std::make_unique<wxSocketServer>(address, flags);
-        if (!listener->IsOk()) throw std::runtime_error("Could not open the Telnet listener. Check its address and port.");
+        if (!listener->IsOk())
+            throw std::runtime_error(wxString::Format(
+                _("Could not open Telnet on %s:%d. Check the address or choose another port."),
+                wxString::FromUTF8(config.bindAddress), config.port).ToStdString(wxConvUTF8));
         listener->Notify(false);
     }
     wxIPV4address destination;

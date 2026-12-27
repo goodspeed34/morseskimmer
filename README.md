@@ -37,6 +37,60 @@ The waterfall adjusts its colors to the noise floor by default. Clear
 **Auto level** under **View → Waterfall Settings** to use a fixed scale.
 Use **View → Transcript Text Size** to change the size of decoded text.
 
+## Configurations and multiple receivers
+
+Use **Configurations** on the menu bar to keep separate settings for each
+receiver or band. The dot marks the current configuration. The main window,
+Band Scope and Callsigns show its name in their titles.
+
+1. Choose **Configurations → Default → Clone** and name the copy, for
+   example `RX2 - 20m`. **New Configuration** starts with factory settings.
+2. Choose **Configurations → RX2 - 20m → Open in New Window** to keep the
+   first receiver running. **Switch To** loads the configuration in the
+   current window and asks before stopping an active receiver.
+3. Check **View → Settings** before pressing **F2**. Select a different
+   receiver, audio device or server as needed. Each instance has independent
+   controls. Tuning the same physical radio from two windows can affect both.
+4. To open several windows at once, use **Manage Configurations**, check
+   the configurations and click **Open Selected**. Each runs independently
+   and starts with reception stopped.
+
+Launching without arguments opens the default configuration, or the manager
+if the default is in use. You can also select a configuration in a terminal
+or shortcut.
+
+```sh
+MorseSkimmer --config "RX2 - 20m"
+MorseSkimmer -c RX1
+MorseSkimmer --profiles
+```
+
+`--profile` also accepts a configuration name. Use `MorseSkimmer.exe` on
+Windows, the AppImage path on Linux, or the following command on macOS.
+
+```sh
+open -n -a "Morse Skimmer" --args --config RX1
+```
+
+An unknown name prompts you to create it. Only one process may use a
+configuration at a time. Close older releases before using this version
+with the same settings directory.
+
+**Clone** and **Clone From** copy saved settings including receiver, CAT,
+operator and display preferences. The copy gets its own window positions
+and local Telnet and SDR Console listener ports. Telnet, remote commands,
+spectrum output and TCI spots are disabled and the Telnet password is
+cleared. Check the assigned ports before connecting a logger. **Clone From**
+overwrites the selected configuration with settings from another one.
+**Reset** restores factory settings. The default configuration can be
+renamed and remains the default. It cannot be deleted.
+
+Existing settings stay in `settings.ini`. Additional configurations live
+under `profiles/` next to it. Linux uses `$XDG_CONFIG_HOME/morseskimmer`
+(default `~/.config/morseskimmer`). The Super Check Partial database and
+default `Master.dta` are shared. Deleting a configuration leaves callsign
+files untouched.
+
 ## Radios and loggers
 
 - **Airspy SpyServer** — Select **SpyServer** on the **Radio** tab and enter
@@ -131,6 +185,11 @@ problem is helpful. [Issue tracker](https://github.com/goodspeed34/morseskimmer/
 
 Patches are welcome. Run `meson test -C build --print-errorlogs` before
 opening a pull request, using your Meson build directory.
+
+On Linux, run `xvfb-run -a python3 tests/instances.py build` after compiling
+to exercise simultaneous instances and two local TCI simulators. This
+additional smoke test needs Xvfb, xauth and xwininfo. It uses a temporary
+home directory and does not require a radio.
 
 ## License
 

@@ -2,6 +2,7 @@
 #include "cairo_display.h"
 #include "gl_waterfall.h"
 #include "network.h"
+#include "profile_ui.h"
 #include "radio.h"
 #include "settings_ui.h"
 #include "licenses.h"
@@ -12,7 +13,7 @@
 #include <wx/wx.h>
 #include <wx/accel.h>
 #include <wx/dcbuffer.h>
-#include <wx/fileconf.h>
+#include <wx/display.h>
 #include <wx/filename.h>
 #include <wx/intl.h>
 #include <wx/listctrl.h>
@@ -42,12 +43,6 @@
 
 #ifdef __APPLE__
 #include <objc/message.h>
-#endif
-
-#ifdef __linux__
-#include <cerrno>
-#include <cstdio>
-#include <fcntl.h>
 #endif
 
 namespace {
@@ -174,44 +169,6 @@ struct FrequencyPin {
         current.reset();
     }
 };
-
-#ifdef __linux__
-wxString xdgAppDirectory(const wxString& variable, const wxString& fallback) {
-    wxString base;
-    if (!wxGetEnv(variable, &base) || !wxFileName::DirName(base).IsAbsolute())
-        base = wxFileName::GetHomeDir() + fallback;
-    return wxFileName::DirName(base).GetPathWithSep() + "morseskimmer";
-}
-
-void importLegacyFile(const wxString& source, const wxString& destination) {
-    namespace fs = std::filesystem;
-    const auto from = fs::u8path(source.ToStdString(wxConvUTF8));
-    const auto to = fs::u8path(destination.ToStdString(wxConvUTF8));
-    if (fs::exists(to) || !fs::is_regular_file(from)) return;
-
-    const auto temporaryName = wxFileName::CreateTempFileName(destination + ".import-");
-    if (temporaryName.empty()) throw std::runtime_error("Could not stage a file for the XDG directory.");
-    const auto temporary = fs::u8path(temporaryName.ToStdString(wxConvUTF8));
-    try {
-        fs::copy_file(from, temporary, fs::copy_options::overwrite_existing);
-        fs::last_write_time(temporary, fs::last_write_time(from));
-        // Publish the complete file without replacing a file another instance just created.
-        if (renameat2(AT_FDCWD, temporary.c_str(), AT_FDCWD, to.c_str(), RENAME_NOREPLACE) == 0)
-            return;
-        const auto error = errno;
-        if (error == ENOSYS || error == EINVAL || error == EOPNOTSUPP)
-            fs::copy_file(temporary, to, fs::copy_options::skip_existing);
-        else if (error != EEXIST)
-            throw fs::filesystem_error("Could not import the legacy file", from, to,
-                                       std::error_code(error, std::generic_category()));
-    } catch (...) {
-        std::error_code ignored;
-        fs::remove(temporary, ignored);
-        throw;
-    }
-    fs::remove(temporary);
-}
-#endif
 
 enum Action {
     Capture = wxID_HIGHEST + 1, Scope, Calls, Blind, Waterfall, Setup, ReadDial, Tune,
@@ -557,13 +514,48 @@ private:
     bool clipped_ = false;
 };
 
+class WindowGeometry final : public wxTopLevelWindow::GeometrySerializer {
+public:
+    WindowGeometry(wxFileConfig& config, const wxString& name)
+        : config_(config), prefix_("/Windows/" + name + "/") {}
+
+    bool SaveField(const wxString& name, int value) const override {
+        return config_.Write(prefix_ + name, value);
+    }
+    bool RestoreField(const wxString& name, int* value) override {
+        return config_.Read(prefix_ + name, value);
+    }
+
+    void restore(wxFrame& window) {
+        if (!window.RestoreToGeometry(*this)) return;
+        if (window.IsIconized()) window.Iconize(false);
+        const auto index = wxDisplay::GetFromWindow(&window);
+        const auto area = wxDisplay(index == wxNOT_FOUND ? 0u : static_cast<unsigned>(index)).GetClientArea();
+        auto rect = window.GetRect();
+        rect.width = std::min(rect.width, area.width);
+        rect.height = std::min(rect.height, area.height);
+        rect.x = std::clamp(rect.x, area.x, area.GetRight() - rect.width + 1);
+        rect.y = std::clamp(rect.y, area.y, area.GetBottom() - rect.height + 1);
+        if (!window.IsMaximized() && rect != window.GetRect()) window.SetSize(rect);
+    }
+
+private:
+    wxFileConfig& config_;
+    wxString prefix_;
+};
+
 class MainWindow final : public wxFrame {
 public:
-    MainWindow() : wxFrame(nullptr, wxID_ANY, "Morse Skimmer", wxDefaultPosition, wxSize(900, 590)), timer_(this) {
+    MainWindow(ProfileStore& store, ProfileSession session)
+        : wxFrame(nullptr, wxID_ANY, "Morse Skimmer", wxDefaultPosition, wxSize(900, 590)),
+          session_(std::move(session)),
+          profiles_{store, this, &session_, [this] { updateTitles(); }, [this] { return prepareSwitch(); },
+                    [this](ProfileSession next) { switchTo(std::move(next)); }},
+          config_(session_.config.get()), timer_(this) {
         SetMinSize(wxSize(mainWindowMinWidth, wxDefaultCoord));
         loadSettings();
         initializeTranslations(settings_.misc.language);
-        SetTitle(_("Morse Skimmer") + " " + wxString::FromUTF8(MS_VERSION));
+        updateTitles();
         receiver_.setInputGainDb(inputGainDb_);
         display_.configure(appearance_);
         createMenu();
@@ -669,14 +661,47 @@ public:
         } catch (const std::exception& error) {
             message_ = wxGetTranslation(wxString::FromUTF8(error.what()));
         }
+        toolbar_->Show(config_->ReadBool("/View/Toolbar", true));
+#ifndef __WXOSX__
+        if (!config_->ReadBool("/View/MenuBar", true)) hideMenuBar(false);
+#endif
+        if (onTop_) setAlwaysOnTop(*this, true);
+        updatePaneVisibility();
+        WindowGeometry(*config_, "Main").restore(*this);
+        Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent& e) {
+            if (!saveLayout() && e.CanVeto() &&
+                wxMessageBox(_("Could not save the window layout. Close anyway?"), _("Morse Skimmer"),
+                             wxYES_NO | wxNO_DEFAULT | messageIcon(wxICON_WARNING), this) != wxYES) {
+                e.Veto();
+                return;
+            }
+            e.Skip();
+        });
+        Bind(wxEVT_TIMER, [this](wxTimerEvent&) { tick(); }, timer_.GetId());
+    }
+
+    void activate() {
         try {
             network_.configure(settings_.network, settings_.operatorInfo);
         } catch (const std::exception& error) {
-            message_ = wxGetTranslation(wxString::FromUTF8(error.what()));
+            message_ = exceptionMessage(error);
+            if (settings_.network.telnet) {
+                auto fallback = settings_.network;
+                fallback.telnet = false;
+                try { network_.configure(fallback, settings_.operatorInfo); }
+                catch (const std::exception& other) { message_ += " " + exceptionMessage(other); }
+                const auto warning = message_;
+                CallAfter([this, warning] {
+                    wxMessageBox(warning, _("Network") + titleSuffix(), wxOK | messageIcon(wxICON_WARNING), this);
+                });
+            }
         }
+        wxTheApp->SetTopWindow(this);
         status();
+        Show();
+        if (config_->ReadBool("/Windows/Scope/Visible", false)) toggleTool(Scope);
+        if (config_->ReadBool("/Windows/Calls/Visible", false)) toggleTool(Calls);
         CallAfter([this] { updateMinimumSize(); });
-        Bind(wxEVT_TIMER, [this](wxTimerEvent&) { tick(); }, timer_.GetId());
         timer_.Start(15);
     }
 
@@ -686,6 +711,57 @@ public:
     }
 
 private:
+    wxString titleSuffix() const { return " [" + session_.profile.label() + "]"; }
+
+    void updateTitles() {
+        SetTitle(_("Morse Skimmer") + " " + wxString::FromUTF8(MS_VERSION) + titleSuffix());
+        if (scope_) updateScopeTitle();
+        if (calls_) calls_->SetTitle(_("Callsigns") + titleSuffix());
+    }
+
+    bool saveLayout() {
+        SaveGeometry(WindowGeometry(*config_, "Main"));
+        if (scope_) scope_->SaveGeometry(WindowGeometry(*config_, "Scope"));
+        if (calls_) calls_->SaveGeometry(WindowGeometry(*config_, "Calls"));
+        config_->Write("/Windows/Scope/Visible", visible(scope_));
+        config_->Write("/Windows/Calls/Visible", visible(calls_));
+        config_->Write("/View/Toolbar", toolbar_->IsShown());
+#ifndef __WXOSX__
+        config_->Write("/View/MenuBar", !hiddenMenuBar_);
+#endif
+        config_->Write("/View/Bandmap", showBandmap_);
+        config_->Write("/View/Spectrogram", showSpectrogram_);
+        config_->Write("/View/Transcript", showTranscript_);
+        config_->Write("/View/OnTop", onTop_);
+        config_->Write("/View/FilterLabels", filteringLabels_);
+        config_->Write("/View/LabelMode", static_cast<long>(labelMode_));
+        config_->Write("/View/ShowReports", showReports_);
+        return profiles_.store.save(session_);
+    }
+
+    bool prepareSwitch() {
+        if (capturing() && wxMessageBox(_("Stop receiving and load the new configuration?"),
+                                        _("Configurations"), wxYES_NO | wxNO_DEFAULT |
+                                        messageIcon(wxICON_QUESTION), this) != wxYES) return false;
+        if (!saveLayout()) throw std::runtime_error("Could not save settings.");
+        return true;
+    }
+
+    void switchTo(ProfileSession next) {
+        // The target is already reserved. Build the replacement first so a
+        // failed load doesn't disconnect the current receiver or clients.
+        auto* window = new MainWindow(profiles_.store, std::move(next));
+        timer_.Stop();
+        stop();
+        network_.configure({}, {});
+#ifdef _WIN32
+        n1mmRadio_.reset();
+#endif
+        Hide();
+        window->activate();
+        Destroy();
+    }
+
     void createMenu() {
         auto* file = new wxMenu;
         file->AppendCheckItem(Capture, _("&Start / Stop Receiver\tF2"), _("Start or stop audio capture and CW decoding."));
@@ -728,6 +804,16 @@ private:
         help->Append(wxID_ABOUT, _("&About Morse Skimmer"), _("Show the application version and project information."));
         auto* bar = new wxMenuBar;
         bar->Append(file, _("&File"));
+        auto* configurations = new wxMenu;
+        profiles_.populate(*configurations);
+        bar->Append(configurations, _("Confi&gurations"));
+        Bind(wxEVT_MENU_OPEN, [this, configurations](wxMenuEvent& e) {
+            if (e.GetMenu() == configurations) {
+                try { profiles_.populate(*configurations); }
+                catch (const std::exception& error) { message_ = exceptionMessage(error); status(); }
+            }
+            e.Skip();
+        });
         bar->Append(view, _("&View"));
         bar->Append(commands, _("&Commands"));
         bar->Append(help, _("&Help"));
@@ -747,13 +833,13 @@ private:
         });
     }
 
-    void hideMenuBar() {
+    void hideMenuBar(bool ask = true) {
         auto* bar = GetMenuBar();
         if (!bar) return;
         wxMessageDialog confirm(this, _("After hiding the menu bar, press Alt or F10 in the main window to show it again."),
                                 _("Hide Menu Bar"), wxYES_NO | wxNO_DEFAULT | messageIcon(wxICON_WARNING));
         confirm.SetYesNoLabels(_("Hide Menu Bar"), _("Keep Menu Bar"));
-        if (confirm.ShowModal() != wxID_YES) return;
+        if (ask && confirm.ShowModal() != wxID_YES) return;
 
         std::vector<wxAcceleratorEntry> shortcuts;
         for (const int id : {Capture, Scope, Calls, Tune, Collapse}) {
@@ -772,25 +858,14 @@ private:
     }
 
     void loadSettings() {
-        const auto legacyDir = wxStandardPaths::Get().GetUserLocalDataDir();
-#ifdef __linux__
-        const auto configDir = xdgAppDirectory("XDG_CONFIG_HOME", "/.config");
-        dataDir_ = xdgAppDirectory("XDG_DATA_HOME", "/.local/share");
-        for (const auto& dir : {configDir, dataDir_}) {
-            if (!wxFileName::DirExists(dir) && !wxFileName::Mkdir(dir, 0700, wxPATH_MKDIR_FULL) &&
-                !wxFileName::DirExists(dir))
-                throw std::runtime_error("Could not create " + dir.ToStdString(wxConvUTF8) + ".");
-        }
-        importLegacyFile(legacyDir + "/settings.ini", configDir + "/settings.ini");
-        importLegacyFile(legacyDir + "/SuperCheckPartial.scp", dataDir_ + "/SuperCheckPartial.scp");
-        importLegacyFile(legacyDir + "/Master.dta", dataDir_ + "/Master.dta");
-#else
-        const auto& configDir = legacyDir;
-        dataDir_ = legacyDir;
-        wxFileName::Mkdir(dataDir_, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL);
-#endif
-        config_ = std::make_unique<wxFileConfig>("Morse Skimmer", "", configDir + wxFILE_SEP_PATH + "settings.ini",
-                                                 "", wxCONFIG_USE_LOCAL_FILE);
+        dataDir_ = profiles_.store.dataDirectory();
+        showBandmap_ = config_->ReadBool("/View/Bandmap", true);
+        showSpectrogram_ = config_->ReadBool("/View/Spectrogram", true);
+        showTranscript_ = config_->ReadBool("/View/Transcript", true);
+        onTop_ = config_->ReadBool("/View/OnTop", false);
+        filteringLabels_ = config_->ReadBool("/View/FilterLabels", true);
+        showReports_ = config_->ReadBool("/View/ShowReports", false);
+        labelMode_ = static_cast<BandmapLabelMode>(std::clamp(config_->ReadLong("/View/LabelMode", 0), 0L, 2L));
         settings_ = readAppSettings(*config_);
         transcriptFontSize_ = std::clamp(config_->ReadLong("/Transcript/FontSize", defaultTranscriptFontSize),
                                         static_cast<long>(minTranscriptFontSize),
@@ -853,7 +928,7 @@ private:
         dialog.ShowModal();
         if (inputGainDb_ != previous) {
             config_->Write("/Receiver/InputGainDb", static_cast<long>(inputGainDb_));
-            if (!config_->Flush()) {
+            if (!profiles_.store.save(session_)) {
                 message_ = _("Could not save input gain.");
                 status();
             }
@@ -1107,7 +1182,7 @@ private:
         applyTranscriptFont();
         updatePaneVisibility();
         config_->Write("/Transcript/FontSize", static_cast<long>(transcriptFontSize_));
-        if (!config_->Flush()) throw std::runtime_error("Could not save the transcript text size.");
+        if (!profiles_.store.save(session_)) throw std::runtime_error("Could not save the transcript text size.");
     }
 
     void updateView(int width, int height) {
@@ -1723,9 +1798,10 @@ private:
             if (const auto offset = bandScopeFrequencyAt(size.x, size.y, cursor.x, cursor.y,
                                                          band, scopeViewport(band))) {
                 const auto frequency = origin + rfDirection() * *offset;
-                title = wxString::Format(_("Band Scope — %.3f kHz"), frequency / 1000.0);
+                title = wxString::Format(wxGetTranslation(wxS("Band Scope — %.3f kHz")), frequency / 1000.0);
             }
         }
+        title += titleSuffix();
         if (scope_->GetTitle() != title) scope_->SetTitle(title);
     }
 
@@ -1733,7 +1809,7 @@ private:
         auto*& window = action == Scope ? scope_ : calls_;
         if (!window) {
             const bool scope = action == Scope;
-            window = new wxFrame(this, wxID_ANY, scope ? _("Band Scope") : _("Callsigns"), wxDefaultPosition,
+            window = new wxFrame(this, wxID_ANY, (scope ? _("Band Scope") : _("Callsigns")) + titleSuffix(), wxDefaultPosition,
                                  scope ? wxSize(630, 150) : wxSize(335, 380),
                                  wxCAPTION | wxCLOSE_BOX | wxFRAME_TOOL_WINDOW | wxRESIZE_BORDER);
             if (onTop_) setAlwaysOnTop(*window, true);
@@ -1806,6 +1882,7 @@ private:
                 layout->Add(callsQsyButton_, 0, wxALIGN_RIGHT | wxALL, 6);
                 window->SetSizer(layout);
             }
+            WindowGeometry(*config_, scope ? "Scope" : "Calls").restore(*window);
             window->Bind(wxEVT_CLOSE_WINDOW, [this, window](wxCloseEvent& e) {
                 if (!e.CanVeto()) { e.Skip(); return; }
                 window->Hide();
@@ -1931,7 +2008,7 @@ private:
             const auto previousBand = filterBand(previous);
             network_.configure(next.network, next.operatorInfo);
             writeAppSettings(*config_, next);
-            if (!config_->Flush()) {
+            if (!profiles_.store.save(session_)) {
                 writeAppSettings(*config_, previous);
                 network_.configure(previous.network, previous.operatorInfo);
                 throw std::runtime_error("Could not save settings.");
@@ -2095,7 +2172,7 @@ private:
         config_->Write("/Waterfall/AutoLevel", waterfallAutoLevel_);
         waterfallHzPerPixel_ = scale->GetValue();
         config_->Write("/Waterfall/HzPerPixel", static_cast<long>(waterfallHzPerPixel_));
-        if (!config_->Flush()) throw std::runtime_error("Could not save waterfall settings.");
+        if (!profiles_.store.save(session_)) throw std::runtime_error("Could not save waterfall settings.");
     }
 
     void finishTciStart() {
@@ -2420,7 +2497,7 @@ private:
                     const auto previous = settings_.misc.language;
                     settings_.misc.language = language;
                     writeAppSettings(*config_, settings_);
-                    if (!config_->Flush()) {
+                    if (!profiles_.store.save(session_)) {
                         settings_.misc.language = previous;
                         writeAppSettings(*config_, settings_);
                         throw std::runtime_error("Could not save the language preference.");
@@ -2633,6 +2710,8 @@ private:
         inputMeter_->update(receiver_.inputLevel(), receiver_.running());
     }
 
+    ProfileSession session_;
+    ProfileUI profiles_;
     Receiver receiver_;
     std::unique_ptr<TciCapture> connectingTci_;
     std::unique_ptr<SpyServerCapture> connectingSpyServer_;
@@ -2648,7 +2727,7 @@ private:
     wxString dataDir_, message_, tciSpotError_;
     std::unique_ptr<TciSpotClient> spotTci_;
     std::chrono::steady_clock::time_point nextTciSpotConnect_;
-    std::unique_ptr<wxFileConfig> config_;
+    wxFileConfig* config_;
     wxTimer timer_;
     WaterfallCanvas* chart_ = nullptr;
     Chart* scopeChart_ = nullptr;
@@ -2715,14 +2794,24 @@ public:
     bool OnInit() override {
         SetAppName("Morse Skimmer");
         try {
-            auto* frame = new MainWindow;
-            frame->Show();
+            store_ = std::make_unique<ProfileStore>();
+            initializeTranslations(store_->defaultLanguage());
+            ProfileUI ui{*store_, nullptr, nullptr, {}, {}, {}};
+            auto active = ui.startup(argc, argv);
+            if (!active) {
+                CallAfter([this] { ExitMainLoop(); });
+                return true;
+            }
+            auto* frame = new MainWindow(*store_, std::move(*active));
+            frame->activate();
             return true;
         } catch (const std::exception& error) {
             wxMessageBox(wxGetTranslation(wxString::FromUTF8(error.what())), _("Morse Skimmer"), wxOK | messageIcon(wxICON_ERROR));
             return false;
         }
     }
+private:
+    std::unique_ptr<ProfileStore> store_;
 };
 } // namespace
 
