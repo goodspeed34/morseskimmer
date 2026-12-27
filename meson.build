@@ -52,7 +52,7 @@ if mingw
   cairo = declare_dependency(dependencies: [cairo, cpp.find_library('iconv', static: true)])
 endif
 audio = dependency('portaudio-2.0', static: mingw or msvc_static)
-sources = files('src/wx_main.cpp', 'src/cairo_display.cpp', 'src/gl_waterfall.cpp',
+sources = files('src/wx_main.cpp', 'src/cairo_display.cpp', 'src/gl_waterfall.cpp', 'src/stats.cpp', 'src/stats_ui.cpp',
                 'src/profiles.cpp', 'src/profile_ui.cpp', 'src/settings.cpp', 'src/settings_ui.cpp',
                 'src/network.cpp', 'src/sdr_console.cpp')
 receiver_sources = files('src/receiver.cpp', 'src/morsedec_decoder.cpp', 'src/vail_decoder.cpp',
@@ -101,7 +101,7 @@ if windows
                      'gdi32', 'gdiplus', 'msimg32', 'comctl32', 'comdlg32', 'shell32',
                      'shlwapi', 'version', 'uxtheme', 'oleacc', 'imm32', 'advapi32',
                      'rpcrt4', 'secur32', 'setupapi', 'ksuser', 'strmiids', 'dsound',
-                     'winspool', 'wininet', 'opengl32', 'dwmapi']
+                     'winspool', 'wininet', 'opengl32', 'dwmapi', 'psapi']
     if msvc_static
       deps += declare_dependency(link_args: [library + '.lib'])
     else
@@ -166,6 +166,10 @@ test('bandmap', bandmap_test)
 
 spots_test = executable('test-spots', 'tests/spots.cpp', link_args: link_args)
 test('spots', spots_test)
+
+stats_test = executable('test-stats', 'tests/stats.cpp', 'src/stats.cpp',
+                        dependencies: deps, cpp_args: args, link_args: link_args)
+test('stats', stats_test)
 
 profiles_test = executable('test-profiles', 'tests/profiles.cpp', 'src/profiles.cpp', 'src/settings.cpp',
                            dependencies: deps, cpp_args: args, link_args: link_args)

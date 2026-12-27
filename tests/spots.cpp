@@ -42,6 +42,8 @@ void resetSession() {
     spots.clear();
     check(spots.accept("W1AW", hz, true, start + 2s), "Reset suppressed the first fresh decode.");
     check(!spots.accept("W1AW", hz, true, start + 3s), "Reset disabled duplicate filtering.");
+    check(spots.size(start + 301s) == 1 && spots.size(start + 302s) == 0,
+          "The duplicate cache count did not expire during idle time.");
 }
 
 void updates() {

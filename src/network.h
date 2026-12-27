@@ -3,6 +3,7 @@
 
 #include "settings.h"
 #include "spot_filter.h"
+#include "stats.h"
 
 #include <wx/socket.h>
 #include <chrono>
@@ -16,12 +17,13 @@ public:
     using Command = std::function<std::string(const std::string&)>;
     void configure(NetworkSettings config, OperatorSettings identity);
     void poll(const Command& command);
-    void clearDxSpots();
+    void resetDxSession();
+    const DxClusterStats& dxStats();
     void spot(const std::string& call, std::int64_t hz, int snr, int wpm, bool cq, bool de = false);
     void announceSelection(const std::string& call, std::int64_t hz);
     void spectrum(const Receiver::Spectrum& spectrum, ReceiverBand band, std::int64_t origin, int direction);
     bool listening() const { return listener_ != nullptr; }
-    std::size_t users() const;
+    std::size_t users() const { return dxStats_.users.current; }
 
 private:
     using Clock = std::chrono::steady_clock;
@@ -37,6 +39,8 @@ private:
         Clock::time_point connected = Clock::now();
     };
 
+    void clearDxSpots();
+    void updateClientCounts();
     void input(Client& client, unsigned char ch, const Command& command);
     void line(Client& client, const Command& command);
     static void queue(Client& client, const std::string& text);
@@ -48,6 +52,7 @@ private:
     std::unique_ptr<wxDatagramSocket> udp_;
     wxIPV4address destination_;
     std::vector<Client> clients_;
+    DxClusterStats dxStats_;
     RecentDxSpots recentSpots_;
     std::deque<std::string> spotHistory_;
     Clock::time_point nextSpectrum_;

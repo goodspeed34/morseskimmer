@@ -5,6 +5,7 @@
 #include "profile_ui.h"
 #include "radio.h"
 #include "settings_ui.h"
+#include "stats_ui.h"
 #include "licenses.h"
 #include "message_box.h"
 #include "version.h"
@@ -39,6 +40,7 @@
 #include <memory>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 #include <tuple>
 
 #ifdef __APPLE__
@@ -220,7 +222,7 @@ struct FrequencyPin {
 };
 
 enum Action {
-    Capture = wxID_HIGHEST + 1, Scope, Calls, Blind, Waterfall, Setup, ReadDial, Tune,
+    Capture = wxID_HIGHEST + 1, Scope, Calls, Stats, Blind, Waterfall, Setup, ReadDial, Tune,
     Clear, Collapse, Bandmap, Spectrogram, TranscriptView, TranscriptFontSize, ToggleToolbar, ToggleMenuBar, AlwaysOnTop,
     DataFolder, EmailAuthor, Website, SourceCode, Licenses,
     FilterLabels, LabelMenu, DeleteLabels, VerifiedLabels, AllLabels, RawLabels, Show599,
@@ -292,7 +294,7 @@ struct Tool {
     const char* label;
 };
 constexpr Tool tools[] = {
-    {Capture, "Receiver"}, {Scope, "Scope"}, {Calls, "Callsigns"}, {Blind, "Blind"},
+    {Capture, "Receiver"}, {Scope, "Scope"}, {Calls, "Callsigns"}, {Stats, "Stats"}, {Blind, "Blind"},
     {Waterfall, "Waterfall"}, {Setup, "Settings"}, {Tune, "Tune"}, {Clear, "Reset"}
 };
 
@@ -326,6 +328,12 @@ void drawToolIcon(cairo_t* cr, int action, int x, int y, bool running) {
         path({{5, 5}, {11, 5}});
         path({{5, 8}, {11, 8}});
         path({{5, 11}, {9, 11}});
+        break;
+    case Stats:
+        cairo_rectangle(cr, 1, 9, 3, 6);
+        cairo_rectangle(cr, 6.5, 5, 3, 10);
+        cairo_rectangle(cr, 12, 1, 3, 14);
+        cairo_fill(cr);
         break;
     case Blind:
         path({{0, 8}, {4, 4}, {8, 3}, {12, 4}, {16, 8}, {12, 12}, {8, 13}, {4, 12}, {0, 8}});
@@ -748,6 +756,7 @@ public:
         Show();
         if (config_->ReadBool("/Windows/Scope/Visible", false)) toggleTool(Scope);
         if (config_->ReadBool("/Windows/Calls/Visible", false)) toggleTool(Calls);
+        if (config_->ReadBool("/Windows/Stats/Visible", false)) toggleTool(Stats);
         CallAfter([this] { updateMinimumSize(); });
         timer_.Start(15);
     }
@@ -764,6 +773,7 @@ private:
         SetTitle(_("Morse Skimmer") + " " + wxString::FromUTF8(MS_VERSION) + titleSuffix());
         if (scope_) updateScopeTitle();
         if (calls_) calls_->SetTitle(_("Callsigns") + titleSuffix());
+        if (statsWindow_) statsWindow_->SetTitle(_("Stats") + titleSuffix());
     }
 
     bool saveLayout() {
@@ -777,8 +787,13 @@ private:
             auto geometry = WindowGeometry(*config_, "Calls");
             calls_->SaveGeometry(geometry);
         }
+        if (statsWindow_) {
+            auto geometry = WindowGeometry(*config_, "Stats");
+            statsWindow_->SaveGeometry(geometry);
+        }
         config_->Write("/Windows/Scope/Visible", visible(scope_));
         config_->Write("/Windows/Calls/Visible", visible(calls_));
+        config_->Write("/Windows/Stats/Visible", visible(statsWindow_));
         config_->Write("/View/Toolbar", toolbar_->IsShown());
 #ifndef __WXOSX__
         config_->Write("/View/MenuBar", !hiddenMenuBar_);
@@ -837,6 +852,7 @@ private:
 #endif
         view->AppendCheckItem(Scope, _("Band &Scope\tF3"), _("Show or hide the separate band scope window."));
         view->AppendCheckItem(Calls, _("&Callsigns\tF4"), _("Show or hide the decoded callsign list."));
+        view->AppendCheckItem(Stats, _("Stats\tF5"), _("Show or hide resource usage and decoding statistics."));
         view->AppendSeparator();
         view->Append(Waterfall, _("&Waterfall Settings..."), _("Adjust the waterfall frequency scale and appearance."));
         view->Append(Setup, _("&Settings..."), _("Configure receiver, audio, radio control, and decoding options."));
@@ -847,7 +863,7 @@ private:
         commands->AppendCheckItem(Blind, _("&Blind Mode"), _("Pause decoding while keeping the waterfall and scope active."));
         commands->Append(Collapse, _("Close &Transcript\tEscape"), _("Close the selected signal transcript."));
         commands->Append(Clear, _("R&eset Decode Session"),
-                         _("Clear decoded signals, DX spot history and the duplicate cache, then restart signal detection."));
+                         _("Clear decoded signals, session statistics, DX spot history and the duplicate cache, then restart signal detection."));
         auto* help = new wxMenu;
         help->Append(DataFolder, _("&Data Folder"), _("Open the folder containing callsign data files."));
         help->AppendSeparator();
@@ -897,7 +913,7 @@ private:
         if (ask && confirm.ShowModal() != wxID_YES) return;
 
         std::vector<wxAcceleratorEntry> shortcuts;
-        for (const int id : {Capture, Scope, Calls, Tune, Collapse}) {
+        for (const int id : {Capture, Scope, Calls, Stats, Tune, Collapse}) {
             const std::unique_ptr<wxAcceleratorEntry> shortcut(bar->FindItem(id)->GetAccel());
             if (shortcut) {
                 shortcut->Set(shortcut->GetFlags(), shortcut->GetKeyCode(), id);
@@ -1064,7 +1080,8 @@ private:
         SetStatusText(network_.listening() ? wxString::Format(_("Telnet users %zu"), network_.users()) : wxString{}, 3);
         if (auto* bar = GetMenuBar()) {
             for (const auto& item : {std::pair{Capture, capturing()}, std::pair{Scope, visible(scope_)},
-                                     std::pair{Calls, visible(calls_)}, std::pair{Blind, blind_},
+                                     std::pair{Calls, visible(calls_)}, std::pair{Stats, visible(statsWindow_)},
+                                     std::pair{Blind, blind_},
                                      std::pair{Bandmap, showBandmap_}, std::pair{Spectrogram, showSpectrogram_},
                                      std::pair{TranscriptView, showTranscript_}, std::pair{ToggleToolbar, toolbar_->IsShown()},
                                      std::pair{AlwaysOnTop, onTop_}})
@@ -1078,6 +1095,7 @@ private:
         toolbar_->ToggleTool(Capture, capturing());
         toolbar_->ToggleTool(Scope, visible(scope_));
         toolbar_->ToggleTool(Calls, visible(calls_));
+        toolbar_->ToggleTool(Stats, visible(statsWindow_));
         toolbar_->ToggleTool(Blind, blind_);
         if (shownRunning_ != capturing()) {
             shownRunning_ = capturing();
@@ -1104,7 +1122,8 @@ private:
         stopIcon_ = toolBitmap(Capture, true);
         for (const auto& tool : tools) {
             const auto image = tool.action == Capture ? startIcon_ : toolBitmap(tool.action);
-            if (tool.action == Capture || tool.action == Scope || tool.action == Calls || tool.action == Blind)
+            if (tool.action == Capture || tool.action == Scope || tool.action == Calls ||
+                tool.action == Stats || tool.action == Blind)
                 toolbar_->AddCheckTool(tool.action, wxGetTranslation(wxString::FromUTF8(tool.label)), image, wxNullBitmap);
             else
                 toolbar_->AddTool(tool.action, wxGetTranslation(wxString::FromUTF8(tool.label)), image);
@@ -1320,10 +1339,13 @@ private:
     void updateMinimumSize() {
         if (IsIconized()) return;
         const auto size = GetSize();
-        const int chromeHeight = size.y - GetClientSize().y;
-        const int minHeight = chromeHeight + chart_->GetContainingSizer()->CalcMin().y;
-        if (GetMinSize().y != minHeight) SetMinSize(wxSize(mainWindowMinWidth, minHeight));
-        if (!IsMaximized() && size.y < minHeight) SetSize(size.x, minHeight);
+        const auto chrome = size - GetClientSize();
+        const int toolbarWidth = toolbar_->IsShown() ? toolbar_->GetBestSize().x : 0;
+        const wxSize minimum(std::max(mainWindowMinWidth, chrome.x + toolbarWidth),
+                             chrome.y + chart_->GetContainingSizer()->CalcMin().y);
+        if (GetMinSize() != minimum) SetMinSize(minimum);
+        if (!IsMaximized() && (size.x < minimum.x || size.y < minimum.y))
+            SetSize(std::max(size.x, minimum.x), std::max(size.y, minimum.y));
     }
 
     void pan(int pixels) {
@@ -1690,7 +1712,9 @@ private:
         const auto& spots = settings_.network;
         auto* receiverTci = spots.tciSpots && spots.reuseTciForSpots ? receiver_.tci() : nullptr;
         bool callsChanged = false;
+        SpectrumCalls stations;
         for (auto& channel : next) {
+            stats_.observeSignal(channel.snr, channel.wpm);
             auto previous = callsSeen_.extract(channel.id);
             if (!previous.empty()) nextSeen.insert(std::move(previous));
             channel.verifiedCalls.clear();
@@ -1702,6 +1726,7 @@ private:
             for (auto entry = channel.decodedCalls.rbegin(); entry != channel.decodedCalls.rend(); ++entry) {
                 const auto call = normalizeCall(std::string(entry->word.begin(), entry->word.end()));
                 if (!acceptsCall(settings_.calls.level, call, entry->clearCopies, masterCalls_)) continue;
+                stations.add(call, entry->cq);
                 if (channel.latestConfidentCall.empty() || entry->lastClearOrdinal > latestClearOrdinal) {
                     latestClearOrdinal = entry->lastClearOrdinal;
                     channel.latestConfidentCall = entry->word;
@@ -1735,6 +1760,7 @@ private:
             }
         }
         callsSeen_ = std::move(nextSeen);
+        stats_.updateSpectrum(next.size(), stations);
         const bool countChanged = channels_.size() != next.size();
         const bool overlayChanged = countChanged || !std::equal(next.begin(), next.end(), channels_.begin(),
             [options = labelOptions()](const Channel& a, const Channel& b) {
@@ -1791,6 +1817,7 @@ private:
             }
         } else if (targetChanged) updateTranscript(true);
         if (callsChanged) updateCalls();
+        if (countChanged && channels_.empty() && visible(statsWindow_)) statsPanel_->update(stats_, network_.dxStats());
         if (countChanged) status();
         if (overlayChanged || targetChanged) chart_->refreshOverlay();
         if (targetChanged && visible(scope_)) scopeChart_->Refresh(false);
@@ -1868,17 +1895,17 @@ private:
     }
 
     void toggleTool(int action) {
-        auto*& window = action == Scope ? scope_ : calls_;
+        auto*& window = action == Scope ? scope_ : action == Calls ? calls_ : statsWindow_;
         if (!window) {
             const bool scope = action == Scope;
-            window = new wxFrame(this, wxID_ANY, (scope ? _("Band Scope") : _("Callsigns")) + titleSuffix(), wxDefaultPosition,
-                                 scope ? wxSize(630, 150) : wxSize(335, 380),
+            const auto title = scope ? _("Band Scope") : action == Calls ? _("Callsigns") : _("Stats");
+            window = new wxFrame(this, wxID_ANY, title + titleSuffix(), wxDefaultPosition,
+                                 scope ? wxSize(630, 150) : action == Calls ? wxSize(335, 380) : wxDefaultSize,
                                  wxCAPTION | wxCLOSE_BOX | wxFRAME_TOOL_WINDOW | wxRESIZE_BORDER);
             if (onTop_) setAlwaysOnTop(*window, true);
-            window->SetToolTip(scope ? _("A compact view of signal power across the receiver's frequency range.")
-                                     : _("Activate a row to select that signal and open its transcript."));
             setWindowTransitions(*window, settings_.misc.disableAnimation);
             if (scope) {
+                window->SetToolTip(_("A compact view of signal power across the receiver's frequency range."));
                 window->SetMinClientSize(wxSize(FromDIP(150), FromDIP(48)));
                 scopeChart_ = new Chart(window, [this](auto* cr, int w, int h, CanvasColors colors) {
                     const auto band = receiverCoverage();
@@ -1917,7 +1944,8 @@ private:
                     event.Skip();
                 });
                 scopeChart_->SetToolTip(_("Click near a signal to open its transcript, or Shift-click to pin a frequency."));
-            } else {
+            } else if (action == Calls) {
+                window->SetToolTip(_("Activate a row to select that signal and open its transcript."));
                 callsList_ = new CallsignList(window);
                 callsList_->SetToolTip(_("Activate a row to open its transcript while the signal is still being decoded."));
                 callsList_->InsertColumn(0, _("Frequency (Hz)"), wxLIST_FORMAT_LEFT, 105);
@@ -1942,8 +1970,12 @@ private:
                 layout->Add(callsList_, 1, wxEXPAND);
                 layout->Add(callsQsyButton_, 0, wxALIGN_RIGHT | wxALL, 6);
                 window->SetSizer(layout);
+            } else {
+                statsPanel_ = new StatsPanel(window);
+                window->SetMinClientSize(statsPanel_->GetBestSize());
+                window->SetClientSize(statsPanel_->GetBestSize());
             }
-            WindowGeometry(*config_, scope ? "Scope" : "Calls").restore(*window);
+            WindowGeometry(*config_, scope ? "Scope" : action == Calls ? "Calls" : "Stats").restore(*window);
             window->Bind(wxEVT_CLOSE_WINDOW, [this, window](wxCloseEvent& e) {
                 if (!e.CanVeto()) { e.Skip(); return; }
                 window->Hide();
@@ -1955,6 +1987,7 @@ private:
                 status();
             });
         }
+        if (action == Stats && !window->IsShown()) statsPanel_->update(stats_, network_.dxStats());
         window->Show(!window->IsShown());
         if (action == Scope && !window->IsShown()) {
             scopeHovered_ = false;
@@ -2130,6 +2163,7 @@ private:
             setWindowTransitions(*this, settings_.misc.disableAnimation);
             if (scope_) setWindowTransitions(*scope_, settings_.misc.disableAnimation);
             if (calls_) setWindowTransitions(*calls_, settings_.misc.disableAnimation);
+            if (statsWindow_) setWindowTransitions(*statsWindow_, settings_.misc.disableAnimation);
             const bool restart = audioChanged && capturing();
             try {
                 if (audioChanged) {
@@ -2505,7 +2539,8 @@ private:
                 else start();
                 break;
             case Scope:
-            case Calls: toggleTool(action); return;
+            case Calls:
+            case Stats: toggleTool(action); return;
             case Bandmap:
                 showBandmap_ = !showBandmap_;
                 updatePaneVisibility();
@@ -2534,6 +2569,7 @@ private:
                 setAlwaysOnTop(*this, onTop_);
                 if (scope_) setAlwaysOnTop(*scope_, onTop_);
                 if (calls_) setAlwaysOnTop(*calls_, onTop_);
+                if (statsWindow_) setAlwaysOnTop(*statsWindow_, onTop_);
                 break;
             case Blind:
                 receiver_.setDecoding(blind_);
@@ -2545,7 +2581,10 @@ private:
                 if (action == Clear) {
                     receiver_.reset();
                     display_.clear();
-                    network_.clearDxSpots();
+                    network_.resetDxSession();
+                    stats_ = SessionStats{};
+                    nextStatsRead_ = stats_.started + std::chrono::seconds(1);
+                    if (visible(statsWindow_)) statsPanel_->update(stats_, network_.dxStats());
                 } else receiver_.resetDecoders();
                 callsPresence_.clear();
                 updateCalls();
@@ -2639,6 +2678,11 @@ private:
         network_.poll([this](const std::string& command) { return networkCommand(command); });
         if (network_.users() != before) status();
         const auto now = std::chrono::steady_clock::now();
+        if (now >= nextStatsRead_) {
+            stats_.sampleProcess(ProcessSample::read(), std::thread::hardware_concurrency());
+            nextStatsRead_ = now + std::chrono::seconds(1);
+            if (visible(statsWindow_)) statsPanel_->update(stats_, network_.dxStats());
+        }
         expireCalls(now);
         serviceTciSpotConnection(now);
         try {
@@ -2805,7 +2849,10 @@ private:
     int inputGainDb_ = 0;
     wxBitmap startIcon_, stopIcon_;
     bool shownRunning_ = false;
-    wxFrame *scope_ = nullptr, *calls_ = nullptr;
+    wxFrame *scope_ = nullptr, *calls_ = nullptr, *statsWindow_ = nullptr;
+    StatsPanel* statsPanel_ = nullptr;
+    SessionStats stats_;
+    std::chrono::steady_clock::time_point nextStatsRead_ = stats_.started + std::chrono::seconds(1);
     CallsignList* callsList_ = nullptr;
     std::vector<CallsignPresence> callsPresence_;
     std::map<std::uint64_t, std::map<std::string, SeenCall>> callsSeen_;

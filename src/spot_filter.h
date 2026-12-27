@@ -45,12 +45,21 @@ class RecentDxSpots {
     };
     std::deque<Spot> sent_;
 
+    void expire(Clock::time_point now) {
+        while (!sent_.empty() && now - sent_.front().sent >= std::chrono::minutes(5))
+            sent_.pop_front();
+    }
+
 public:
     void clear() { sent_.clear(); }
 
+    std::size_t size(Clock::time_point now) {
+        expire(now);
+        return sent_.size();
+    }
+
     bool accept(const std::string& call, std::int64_t hz, bool cq, Clock::time_point now) {
-        while (!sent_.empty() && now - sent_.front().sent >= std::chrono::minutes(5))
-            sent_.pop_front();
+        expire(now);
         for (const auto& prior : sent_)
             if (prior.call == call && std::abs(prior.hz - hz) <= 100 && (prior.cq || !cq))
                 return false;

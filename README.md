@@ -37,6 +37,37 @@ The waterfall adjusts its colors to the noise floor by default. Clear
 **Auto level** under **View → Waterfall Settings** to use a fixed scale.
 Use **View → Transcript Text Size** to change the size of decoded text.
 
+### Live statistics
+
+Click **Stats** on the toolbar or press **F5** to open the statistics window.
+It shows current and peak decoder, callsign, CQ station and Telnet user
+counts. Each validated callsign counts once across the current decoder
+channels, even if it appears on several frequencies. The CQ count includes
+calls marked by contest CQ detection when enabled.
+
+CPU is this instance's share of total CPU capacity. RAM is its resident
+memory in MiB. Both are sampled once a second. The window also shows
+the lowest and highest SNR and CW speed observed during the session.
+An em dash means a measurement is unavailable.
+
+The **DX Cluster** tab tracks the built-in Telnet server. **Receiving spots**
+counts logged-in users who have live spots enabled. **DX spots/min** is
+the number published in the last 60 seconds, with the highest such count
+shown as the peak. The overview also shows this rate.
+
+Each spot added to `SH/DX` history counts once, even with no subscribers.
+CQ spots are a subset of published spots. The activity table compares the
+last 60 seconds with the session totals for published spots, duplicates,
+non-CQ calls filtered by CQ-only mode, spots skipped for a missing operator
+callsign or RF frequency, and valid history requests. History requests
+never count as new spots. The tab also shows the current history and
+five-minute cache sizes, and the last published call, frequency and UTC time.
+
+The session starts when the configuration opens. Closing Stats or stopping
+reception preserves the peaks. **Reset Decode Session** restarts the timer
+and clears the recorded peaks, signal ranges and cluster totals. Logged-in
+clients retain their spot preferences.
+
 ### Contest CQ detection
 
 **View → Settings → Calls → Infer CQ from contest exchanges** is off by
@@ -57,7 +88,7 @@ the option on or off.
 
 Use **Configurations** on the menu bar to keep separate settings for each
 receiver or band. The dot marks the current configuration. The main window,
-Band Scope and Callsigns show its name in their titles.
+Band Scope, Callsigns and Stats show its name in their titles.
 
 1. Choose **Configurations → Default → Clone** and name the copy, for
    example `RX2 - 20m`. **New Configuration** starts with factory settings.

@@ -117,6 +117,12 @@ msgstr "呼号(&C)\tF4"
 msgid "Show or hide the decoded callsign list."
 msgstr "显示或隐藏已解码的呼号列表。"
 
+msgid "Stats\tF5"
+msgstr "统计\tF5"
+
+msgid "Show or hide resource usage and decoding statistics."
+msgstr "显示或隐藏资源占用及解码统计。"
+
 msgid "&Waterfall Settings..."
 msgstr "瀑布图设置(&W)..."
 
@@ -162,8 +168,8 @@ msgstr "关闭所选信号的解码文本。"
 msgid "R&eset Decode Session"
 msgstr "重置解码会话(&E)"
 
-msgid "Clear decoded signals, DX spot history and the duplicate cache, then restart signal detection."
-msgstr "清除已解码信号、DX 报点历史和去重缓存，然后重新开始信号检测。"
+msgid "Clear decoded signals, session statistics, DX spot history and the duplicate cache, then restart signal detection."
+msgstr "清除已解码信号、会话统计、DX 报点历史和去重缓存，然后重新开始信号检测。"
 
 msgid "&Data Folder"
 msgstr "数据文件夹(&D)"
@@ -209,6 +215,105 @@ msgstr "频谱"
 
 msgid "Callsigns"
 msgstr "呼号"
+
+msgid "Stats"
+msgstr "统计"
+
+msgid "Peak"
+msgstr "峰值"
+
+msgid "CPU"
+msgstr "CPU"
+
+msgid "RAM"
+msgstr "内存"
+
+msgid "Telnet users"
+msgstr "Telnet 用户数"
+
+msgid "Spectrum"
+msgstr "频谱"
+
+msgid "Decoders"
+msgstr "解码器数"
+
+msgid "CQ stations"
+msgstr "呼叫 CQ 的电台数"
+
+msgid "Signals"
+msgstr "信号"
+
+msgid "Min"
+msgstr "最小值"
+
+msgid "Max"
+msgstr "最大值"
+
+msgid "SNR"
+msgstr "信噪比"
+
+msgid "CW speed"
+msgstr "发报速度"
+
+msgid "Session time"
+msgstr "会话时长"
+
+msgid "Overview"
+msgstr "概览"
+
+msgid "DX Cluster"
+msgstr "DX 集群"
+
+msgid "DX spots/min"
+msgstr "每分钟 DX 报点数"
+
+msgid "Receiving spots"
+msgstr "接收报点的用户数"
+
+msgid "Activity"
+msgstr "集群活动"
+
+msgid "Last 60 s"
+msgstr "最近 60 秒"
+
+msgid "Session"
+msgstr "本次会话"
+
+msgid "Published spots"
+msgstr "已发布报点"
+
+msgid "CQ spots"
+msgstr "其中 CQ 报点"
+
+msgid "Duplicates blocked"
+msgstr "已拦截重复报点"
+
+msgid "Non-CQ filtered"
+msgstr "已过滤非 CQ 报点"
+
+msgid "No call or frequency"
+msgstr "缺少本站呼号或频率"
+
+msgid "SH/DX requests"
+msgstr "SH/DX 查询次数"
+
+msgid "SH/DX history"
+msgstr "SH/DX 历史记录"
+
+msgid "5-minute cache"
+msgstr "5 分钟去重缓存"
+
+msgid "Last spot"
+msgstr "最新报点"
+
+msgid "Port %d"
+msgstr "端口 %d"
+
+msgid "CQ only"
+msgstr "仅 CQ"
+
+msgid "All spots"
+msgstr "全部报点"
 
 msgid "Blind"
 msgstr "盲解"

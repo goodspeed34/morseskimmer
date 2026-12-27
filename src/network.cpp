@@ -113,6 +113,7 @@ void SkimmerNetwork::configure(NetworkSettings config, OperatorSettings identity
     if (identity.callsign != identity_.callsign || config.cqOnly != config_.cqOnly) clearDxSpots();
     identity_ = std::move(identity);
     config_ = std::move(config);
+    updateClientCounts();
 }
 
 void SkimmerNetwork::clearDxSpots() {
@@ -120,10 +121,31 @@ void SkimmerNetwork::clearDxSpots() {
     spotHistory_.clear();
 }
 
-std::size_t SkimmerNetwork::users() const {
-    return std::count_if(clients_.begin(), clients_.end(), [](const Client& client) {
-        return client.login == Login::Active && !client.closing && !client.failed;
-    });
+void SkimmerNetwork::resetDxSession() {
+    clearDxSpots();
+    dxStats_ = {};
+    updateClientCounts();
+}
+
+const DxClusterStats& SkimmerNetwork::dxStats() {
+    const auto now = Clock::now();
+    dxStats_.expire(now);
+    dxStats_.port = listening() ? config_.port : 0;
+    dxStats_.cqOnly = config_.cqOnly;
+    dxStats_.historySize = spotHistory_.size();
+    dxStats_.cacheSize = recentSpots_.size(now);
+    return dxStats_;
+}
+
+void SkimmerNetwork::updateClientCounts() {
+    std::size_t users = 0, subscribers = 0;
+    for (const auto& client : clients_) {
+        if (client.login != Login::Active || client.closing || client.failed) continue;
+        ++users;
+        if (client.receiveSpots) ++subscribers;
+    }
+    dxStats_.users.update(users);
+    dxStats_.subscribers.update(subscribers);
 }
 
 void SkimmerNetwork::queue(Client& client, const std::string& text) {
@@ -177,6 +199,7 @@ void SkimmerNetwork::poll(const Command& command) {
     clients_.erase(std::remove_if(clients_.begin(), clients_.end(), [](const Client& client) {
         return client.failed || (client.closing && client.output.empty());
     }), clients_.end());
+    updateClientCounts();
 }
 
 void SkimmerNetwork::input(Client& client, unsigned char ch, const Command& command) {
@@ -277,6 +300,7 @@ void SkimmerNetwork::line(Client& client, const Command& command) {
             (!(arguments >> count) || count < 1 || !(arguments >> std::ws).eof())) {
             queue(client, "Usage: SH/DX [count]\r\n");
         } else {
+            dxStats_.record(DxClusterStats::HistoryRequest, Clock::now());
             for (auto spot = spotHistory_.rbegin(); spot != spotHistory_.rend() && count-- > 0; ++spot)
                 queue(client, *spot);
         }
@@ -298,8 +322,20 @@ void SkimmerNetwork::line(Client& client, const Command& command) {
 }
 
 void SkimmerNetwork::spot(const std::string& call, std::int64_t hz, int snr, int wpm, bool cq, bool de) {
-    if (!listener_ || identity_.callsign.empty() || hz <= 0 || (config_.cqOnly && !cq)) return;
-    if (!recentSpots_.accept(call, hz, cq, Clock::now())) return;
+    if (!listener_) return;
+    const auto now = Clock::now();
+    if (identity_.callsign.empty() || hz <= 0) {
+        dxStats_.record(DxClusterStats::MissingInfo, now);
+        return;
+    }
+    if (config_.cqOnly && !cq) {
+        dxStats_.record(DxClusterStats::NonCq, now);
+        return;
+    }
+    if (!recentSpots_.accept(call, hz, cq, now)) {
+        dxStats_.record(DxClusterStats::Duplicate, now);
+        return;
+    }
     const auto stamp = wxDateTime::Now();
     const auto utc = stamp.Format("%H%M", wxDateTime::UTC).ToStdString() + "Z";
     const char* role = cq ? "CQ" : (de ? "DE" : "");
@@ -322,7 +358,11 @@ void SkimmerNetwork::spot(const std::string& call, std::int64_t hz, int snr, int
             << "  " << std::left << std::setw(11) << call << ' ' << historyDate(stamp)
             << ' ' << utc << ' ' << comment.str() << "\r\n";
     spotHistory_.push_back(history.str());
-    if (spotHistory_.size() > 50) spotHistory_.pop_front();
+    if (spotHistory_.size() > DxClusterStats::historyLimit) spotHistory_.pop_front();
+    dxStats_.record(cq ? DxClusterStats::Cq : DxClusterStats::Published, now);
+    dxStats_.lastCall = call;
+    dxStats_.lastHz = hz;
+    dxStats_.lastUtc = utc;
     const auto line = out.str();
     for (auto& client : clients_) if (client.login == Login::Active && !client.closing && client.receiveSpots)
         queue(client, line);
