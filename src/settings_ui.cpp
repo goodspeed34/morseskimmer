@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <future>
 #include <limits>
 #include <map>
@@ -28,6 +29,7 @@
 #include <thread>
 
 namespace {
+constexpr double maxSoapySdrPpm = 1000;
 constexpr std::size_t maxScpBytes = 16 * 1024 * 1024;
 
 std::int64_t testCatFrequency(const RadioSettings& radio) {
@@ -113,6 +115,13 @@ std::string utf8(const wxString& text) { return text.ToStdString(wxConvUTF8); }
 const std::map<wxString, wxString>& tooltips() {
     static const std::map<wxString, wxString> values{
         {"Mode", "Choose 3 kHz audio, SDR I/Q, ExpertSDR TCI, or SDR Console as the receiver source."},
+        {"SDR device", "Enter SoapySDR device arguments such as driver=rtlsdr, or leave blank to use the first device."},
+        {"SDR bandwidth", "Choose how much spectrum to receive around the center. More bandwidth takes more processor time."},
+        {"SDR center frequency (Hz)", "Set the RF frequency at the center of the waterfall."},
+        {"SDR gain", "Leave blank for automatic gain. Otherwise enter a gain in dB, or elements such as LNA=16, VGA=20. SDRplay uses gain reductions, such as IFGR=40, RFGR=4."},
+        {"SDR antenna", "Enter the antenna port name, or leave blank to use the driver's default."},
+        {"SDR frequency correction (ppm)", "Correct the SDR's oscillator. Use a positive value if it runs fast."},
+        {"SDR driver settings", "Enter driver settings such as rfnotch_ctrl=true, separated by commas."},
         {"CW pitch (Hz)", "Enter the audio tone produced at the CAT dial frequency. Use 0 for an SSB receiver tuned to the carrier."},
         {"Filter bandwidth (Hz, 0 = full)", "Limit audio decoding around the CW pitch. At 0 Hz pitch, the filter starts at the low end of the audio range. Use 0 bandwidth for the full range."},
         {"CW sideband", "Choose whether the CW signal is above or below the radio dial frequency."},
@@ -281,6 +290,7 @@ AppSettings readAppSettings(const wxConfigBase& c) {
     if (mode == static_cast<long>(ReceiverMode::TciAf)) s.mode = ReceiverMode::TciAf;
     if (mode == static_cast<long>(ReceiverMode::TciIq)) s.mode = ReceiverMode::TciIq;
     if (mode == static_cast<long>(ReceiverMode::SpyServer)) s.mode = ReceiverMode::SpyServer;
+    if (mode == static_cast<long>(ReceiverMode::SoapySdr)) s.mode = ReceiverMode::SoapySdr;
     s.inputName = c.Read("/Receiver/InputName", "").ToStdWstring();
     const auto legacySource = c.ReadBool("/Receiver/DesktopAudio", false) ? AudioSource::Desktop : AudioSource::Recording;
     const auto source = c.ReadLong("/Receiver/AudioSource", static_cast<long>(legacySource));
@@ -314,6 +324,19 @@ AppSettings readAppSettings(const wxConfigBase& c) {
     if (c.Read("/SpyServer/CenterHz", "0").ToLongLong(&spyCenter) &&
         spyCenter > 0 && spyCenter <= maxSpyServerFrequency)
         s.spyServer.centerHz = static_cast<std::uint32_t>(spyCenter);
+    auto& soapy = s.soapySdr;
+    soapy.device = string("/SoapySDR/Device", soapy.device);
+    const auto soapyRate = c.ReadLong("/SoapySDR/SampleRate", soapy.sampleRate);
+    if (std::find(soapySdrSampleRates.begin(), soapySdrSampleRates.end(), soapyRate) != soapySdrSampleRates.end())
+        soapy.sampleRate = static_cast<int>(soapyRate);
+    wxLongLong_t soapyCenter = 0;
+    if (c.Read("/SoapySDR/CenterHz", "0").ToLongLong(&soapyCenter) && soapyCenter > 0 && soapyCenter <= 100000000000LL)
+        soapy.centerHz = soapyCenter;
+    soapy.antenna = string("/SoapySDR/Antenna", "");
+    soapy.gain = string("/SoapySDR/Gain", "");
+    soapy.options = string("/SoapySDR/Options", "");
+    double ppm = 0;
+    if (c.Read("/SoapySDR/PPM", "0").ToCDouble(&ppm) && std::abs(ppm) <= maxSoapySdrPpm) soapy.ppm = ppm;
     s.tci.host = string("/TCI/Host", s.tci.host);
     s.tci.port = integer("/TCI/Port", s.tci.port, 1, 65535);
     s.tci.receiver = integer("/TCI/Receiver", s.tci.receiver, 0, 1);
@@ -397,6 +420,13 @@ void writeAppSettings(wxConfigBase& c, const AppSettings& s) {
     string("/SpyServer/Host", s.spyServer.host);
     c.Write("/SpyServer/Port", static_cast<long>(s.spyServer.port));
     c.Write("/SpyServer/CenterHz", wxString::Format("%u", static_cast<unsigned>(s.spyServer.centerHz)));
+    string("/SoapySDR/Device", s.soapySdr.device);
+    c.Write("/SoapySDR/SampleRate", static_cast<long>(s.soapySdr.sampleRate));
+    c.Write("/SoapySDR/CenterHz", wxString::Format("%lld", static_cast<long long>(s.soapySdr.centerHz)));
+    string("/SoapySDR/Antenna", s.soapySdr.antenna);
+    string("/SoapySDR/Gain", s.soapySdr.gain);
+    string("/SoapySDR/Options", s.soapySdr.options);
+    c.Write("/SoapySDR/PPM", wxString::FromCDouble(s.soapySdr.ppm));
     c.Write("/TCI/Host", wxString::FromUTF8(s.tci.host));
     c.Write("/TCI/Port", static_cast<long>(s.tci.port));
     c.Write("/TCI/Receiver", static_cast<long>(s.tci.receiver));
@@ -465,11 +495,16 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
     Page radio(*book, "Radio");
     radio.section("Receiver");
     wxArrayString modes{"3 kHz radio", "SDR I/Q (IF)", "TCI AF (SunSDR2 AF)", "TCI IQ (SunSDR2 IQ)", "SpyServer"};
-    constexpr std::array receiverModes{ReceiverMode::Audio, ReceiverMode::SdrIq, ReceiverMode::TciAf,
-                                       ReceiverMode::TciIq, ReceiverMode::SpyServer, ReceiverMode::SdrConsole};
+    std::vector<ReceiverMode> receiverModes{ReceiverMode::Audio, ReceiverMode::SdrIq, ReceiverMode::TciAf,
+                                            ReceiverMode::TciIq, ReceiverMode::SpyServer};
+    if (soapySdrAvailable() || s.mode == ReceiverMode::SoapySdr) {
+        modes.Add(soapySdrAvailable() ? "SoapySDR" : "SoapySDR (unavailable)");
+        receiverModes.push_back(ReceiverMode::SoapySdr);
+    }
 #ifdef _WIN32
     constexpr bool sdrConsole = true;
     modes.Add("SDRConsole V3");
+    receiverModes.push_back(ReceiverMode::SdrConsole);
 #else
     constexpr bool sdrConsole = false;
 #endif
@@ -499,6 +534,49 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
     auto* spyCenter = radio.text("SpyServer center frequency (Hz)", s.spyServer.centerHz
         ? wxString::Format("%u", static_cast<unsigned>(s.spyServer.centerHz)) : wxString{}, 10);
     spyCenter->SetHint(_("Use the server's current frequency"));
+    auto* soapyDeviceRow = new wxPanel(radio.parent());
+    auto* soapyDeviceLayout = new wxBoxSizer(wxHORIZONTAL);
+    soapyDeviceRow->SetSizer(soapyDeviceLayout);
+    auto* soapyDevice = new wxTextCtrl(soapyDeviceRow, wxID_ANY, wxString::FromUTF8(s.soapySdr.device));
+    soapyDevice->SetHint(_("First available device"));
+    soapyDevice->SetToolTip(tooltipFor("SDR device"));
+    soapyDeviceLayout->Add(soapyDevice, 1, wxALIGN_CENTER_VERTICAL);
+    auto* soapyFind = new wxButton(soapyDeviceRow, wxID_ANY, _("Find..."));
+    soapyFind->SetToolTip(_("List the connected SDRs."));
+    soapyDeviceLayout->Add(soapyFind, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, radio.window->FromDIP(6));
+    radio.row("SDR device", soapyDeviceRow, false);
+    wxArrayString soapyRates;
+    for (const int rate : soapySdrSampleRates) soapyRates.Add(wxString::Format("%d kHz", rate / 1000));
+    auto* soapyRate = radio.choice("SDR bandwidth", soapyRates,
+        static_cast<int>(std::find(soapySdrSampleRates.begin(), soapySdrSampleRates.end(), s.soapySdr.sampleRate) -
+                         soapySdrSampleRates.begin()));
+    auto* soapyCenter = radio.text("SDR center frequency (Hz)",
+        wxString::Format("%lld", static_cast<long long>(s.soapySdr.centerHz)), 12);
+    auto* soapyGain = radio.text("SDR gain", wxString::FromUTF8(s.soapySdr.gain), 255);
+    soapyGain->SetHint(_("Automatic"));
+    auto* soapyAntenna = radio.text("SDR antenna", wxString::FromUTF8(s.soapySdr.antenna), 255);
+    soapyAntenna->SetHint(_("Driver default"));
+    auto* soapyPpm = radio.text("SDR frequency correction (ppm)", wxString::FromCDouble(s.soapySdr.ppm), 12);
+    auto* soapyOptions = radio.text("SDR driver settings", wxString::FromUTF8(s.soapySdr.options), 1024);
+    soapyFind->Bind(wxEVT_BUTTON, [&dialog, soapyDevice](wxCommandEvent&) {
+        const auto title = _("Find SDRs");
+        try {
+            std::vector<SoapySdrDevice> found;
+            {
+                wxProgressDialog progress(title, _("Looking for SDRs..."), 100, &dialog, wxPD_APP_MODAL);
+                auto pending = std::async(std::launch::async, soapySdrDevices);
+                while (pending.wait_for(std::chrono::milliseconds(50)) != std::future_status::ready) progress.Pulse();
+                found = pending.get();
+            }
+            if (found.empty()) throw std::runtime_error("No SDR was found. Check its connection and SoapySDR driver.");
+            wxArrayString labels;
+            for (const auto& sdr : found) labels.Add(wxString::FromUTF8(sdr.label));
+            const int selected = wxGetSingleChoiceIndex(_("Choose an SDR."), title, labels, &dialog);
+            if (selected >= 0) soapyDevice->SetValue(wxString::FromUTF8(found[selected].arguments));
+        } catch (const std::exception& error) {
+            wxMessageBox(exceptionMessage(error), title, wxOK | messageIcon(wxICON_WARNING), &dialog);
+        }
+    });
     wxTextCtrl* consoleHost = nullptr;
     wxSpinCtrl* consolePort = nullptr;
     wxSpinCtrl* consoleListener = nullptr;
@@ -679,6 +757,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
     auto* consoleCatHint = sdrConsole ? cat.hint("CAT controls the dial. Data Repeater supplies the I/Q center frequency.") : nullptr;
     auto* tciCatHint = cat.hint("TCI controls VFO A. TCI I/Q uses the DDS frequency as its center.");
     auto* spyCatHint = cat.hint("SpyServer tunes the I/Q center directly.");
+    auto* soapyCatHint = cat.hint("Morse Skimmer tunes the SDR directly.");
     const auto showCatBackend = [&] {
         const auto choice = static_cast<RadioBackend>(backend->GetSelection());
         const bool catEnabled = !isServerTuned(currentMode());
@@ -696,6 +775,7 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
         if (consoleCatHint) consoleCatHint->Show(currentMode() == ReceiverMode::SdrConsole);
         tciCatHint->Show(isTciMode(currentMode()));
         spyCatHint->Show(currentMode() == ReceiverMode::SpyServer);
+        soapyCatHint->Show(currentMode() == ReceiverMode::SoapySdr);
         cat.window->Layout();
     };
     backend->Bind(wxEVT_CHOICE, [&](wxCommandEvent&) {
@@ -745,6 +825,9 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
         radio.showRow(spyHost, spy);
         radio.showRow(spyPort, spy);
         radio.showRow(spyCenter, spy);
+        for (wxWindow* field : std::initializer_list<wxWindow*>{soapyDeviceRow, soapyRate, soapyCenter, soapyGain,
+                                                                soapyAntenna, soapyPpm, soapyOptions})
+            radio.showRow(field, selected == ReceiverMode::SoapySdr);
         radio.showRow(consolePathRow, console);
         radio.showRow(consoleHost, console);
         radio.showRow(consolePort, console);
@@ -966,6 +1049,23 @@ void showAppSettings(wxTopLevelWindow& parent, const AppSettings& s,
                     throw std::runtime_error("Enter the SpyServer host and an optional center frequency in hertz.");
                 }
                 next.spyServer.centerHz = static_cast<std::uint32_t>(frequency);
+            }
+            if (next.mode == ReceiverMode::SoapySdr) {
+                const auto text = [](wxTextCtrl* field) { return utf8(field->GetValue().Trim().Trim(false)); };
+                wxLongLong_t frequency = 0;
+                double ppm = 0;
+                const auto correction = soapyPpm->GetValue().Trim().Trim(false);
+                if (!soapyCenter->GetValue().Trim().Trim(false).ToLongLong(&frequency) || frequency < 1 ||
+                    frequency > 100000000000LL) {
+                    book->SetSelection(0);
+                    throw std::runtime_error("Enter the SDR center frequency in hertz.");
+                }
+                if (!correction.empty() && (!correction.ToCDouble(&ppm) || !(std::abs(ppm) <= maxSoapySdrPpm))) {
+                    book->SetSelection(0);
+                    throw std::runtime_error("Enter an SDR frequency correction between -1000 and 1000 ppm.");
+                }
+                next.soapySdr = {text(soapyDevice), soapySdrSampleRates.at(soapyRate->GetSelection()), frequency,
+                                 text(soapyAntenna), text(soapyGain), text(soapyOptions), ppm};
             }
             const bool console = next.mode == ReceiverMode::SdrConsole;
             if (consoleHost && consolePath) {

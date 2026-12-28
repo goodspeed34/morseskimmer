@@ -54,6 +54,7 @@ struct AppSettings {
     RadioSettings radio;
     SdrConsoleSettings sdrConsole;
     SpyServerSettings spyServer;
+    SoapySdrSettings soapySdr;
     TciSettings tci;
     int pitch = 600;
     int filterBandwidth = 0;

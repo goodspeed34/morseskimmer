@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Added native reception from SDRs through SoapySDR in source builds, with
+  tuning, gain, antenna, frequency correction and driver settings.
+
 ## 0.5.0
 
 - Open **Stats** from the toolbar or press **F5** to see CPU and memory

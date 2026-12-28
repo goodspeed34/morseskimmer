@@ -146,6 +146,13 @@ files untouched.
   the server host and port (default `5555`). Leave the center frequency blank
   to use the server's current I/Q center. Morse Skimmer selects an available
   stream rate up to 384 kHz. **Tune** and **QSY** use the server's tuning range.
+- **SoapySDR** — In builds that include it, select **SoapySDR** on the **Radio**
+  tab to receive from an RTL-SDR, SDRplay, Airspy or other SDR with a SoapySDR
+  driver. Click **Find...** to choose the device, or leave it blank for the first
+  one, then set the center frequency. **Tune** and **QSY** tune the SDR. Leave
+  the gain blank for automatic gain. SDRplay takes gain reductions, such as
+  `IFGR=40, RFGR=4`, where larger numbers mean less gain. Only one window can
+  usually use a device at a time.
 - **ExpertSDR / SunSDR2** — Enable TCI in ExpertSDR and start RX1 or RX2.
   Choose **TCI AF** or **TCI IQ** on the **Radio** tab and select the same
   receiver. The default TCI endpoint is `127.0.0.1:40001`.
@@ -180,6 +187,9 @@ revisions on the first build. See the wrap files in [subprojects](subprojects).
 
 Install the libcurl development files and put `wx-config` on your PATH.
 On Linux, also install the OpenGL and PulseAudio development files.
+For SDRs, install the SoapySDR 0.8 development files and your device's
+SoapySDR driver. Meson includes SoapySDR when it finds it. Use
+`-Dsoapysdr=enabled` to require it or `-Dsoapysdr=disabled` to leave it out.
 
 ```sh
 meson setup build --buildtype=release
