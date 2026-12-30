@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Fixed vail overloading the processor on wide I/Q streams with many signals,
+  such as 384 kHz over TCI. When the computer cannot keep up, vail now
+  decodes less instead of falling further behind, starting with what is not
+  Morse code.
+
 ## 0.5.0
 
 - Open **Stats** from the toolbar or press **F5** to see CPU and memory

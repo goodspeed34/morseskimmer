@@ -33,8 +33,10 @@ constexpr int sliceStep = searchHigh - searchLow + 1 - 16;
 // The engines decode this many 10.625 ms frames at a time.
 constexpr int batchFrames = 8;
 constexpr double frameSeconds = 0.010625;
-// The engines share this many hypotheses, at 0.2 us each and frame: at most a third of a processor.
-constexpr int audioEffort = 10000, iqEffort = 16000;
+// All engines together hold at most this many hypotheses, at 0.15 us each and frame: 7000 take a tenth of a processor. For I/Q it
+// depends on the number of engines, as a wide band has more signals.
+constexpr int audioEffort = 12500, iqEffortEach = 360, iqEffortLeast = 16000, iqEffortMost = 96000;
+constexpr int leastEffort = 1000; // On a computer that cannot keep up.
 constexpr double pitchOrigin = 200, pitchBin = 7.8125; // vail reports slice bins as pitches on this scale.
 constexpr int pinRadius = 10;                          // Bins within which a pin takes an existing channel.
 
@@ -410,7 +412,7 @@ private:
         }
         std::swap(batch_, job_);
         batch_.frames = 0;
-        vail_share_effort(instances_.data(), static_cast<int>(instances_.size()), effort_);
+        vail_share_effort(instances_.data(), static_cast<int>(instances_.size()), effort());
         workers_.start(static_cast<int>(engines_.size()), [this](int i) { feed(engines_[i]); });
     }
 
@@ -448,15 +450,19 @@ private:
         workers_.wait();
         // On a computer that cannot keep up, copy the weakest signals a little worse instead of falling behind.
         const double busy = workers_.seconds() / (job_.frames * frameSeconds);
-        if (busy > 0.7) effort_ = std::max(effort_ * 3 / 4, fullEffort() / 16);
-        else if (busy < 0.4) effort_ = std::min(effort_ + fullEffort() / 64, fullEffort());
+        if (busy > 0.7 && effort() > leastEffort) effortShare_ *= 0.75;
+        else if (busy < 0.4) effortShare_ = std::min(effortShare_ + 1.0 / 64, 1.0);
         const long previous = frame_;
         frame_ += std::exchange(job_.frames, 0);
         collect();
         if (frame_ / checkFrames != previous / checkFrames) checkTracks();
     }
 
-    int fullEffort() const { return iq_ ? iqEffort : audioEffort; }
+    // The passband can change, and the number of engines with it.
+    int effort() const {
+        const int full = iq_ ? std::clamp(iqEffortEach * static_cast<int>(engines_.size()), iqEffortLeast, iqEffortMost) : audioEffort;
+        return std::max(static_cast<int>(full * effortShare_), leastEffort);
+    }
 
     void releasePin() {
         const auto serial = std::exchange(pinned_, 0);
@@ -708,7 +714,7 @@ private:
     std::uint32_t lastSerial_ = 0, pinned_ = 0;
     std::uint32_t random_ = 2463534242u;
     float dither_ = 0;
-    int effort_ = fullEffort();
+    double effortShare_ = 1; // Less on a computer that cannot keep up.
     std::vector<float> input_, history_;
     Batch batch_, job_; // The spectra being made, and the ones the engines are decoding.
     long frame_ = 0, historyStart_ = 0; // Frames the engines have decoded.
