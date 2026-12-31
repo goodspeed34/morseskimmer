@@ -40,6 +40,10 @@ if not cpp.has_header_symbol('morsedec.h', 'md_retune_iq', args: ['-I' + morsede
         'subprojects/libmorsedec and configure again so Meson fetches that revision.')
 endif
 vail_dep = subproject('vail-decoder').get_variable('vail_dep')
+vail_include = meson.current_source_dir() / 'subprojects' / 'vail-decoder' / 'src'
+if not cpp.has_header_symbol('vail.h', 'API_Exclude', args: ['-I' + vail_include])
+  error('The cached Vail decoder lacks API_Exclude(). Move subprojects/vail-decoder aside and configure again to fetch the pinned revision.')
+endif
 version = configuration_data()
 version.set('PROJECT_VERSION', meson.project_version())
 parts = meson.project_version().split('-')[0].split('.')

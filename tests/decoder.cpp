@@ -193,6 +193,25 @@ void testIq(DecoderEngine engine, const std::string& name) {
     require(receiver.channels().empty(), name + ": reset kept old text.");
 }
 
+void testVailPassband() {
+    constexpr int rate = 48000;
+    const std::pair<int, int> range{0, 500};
+    auto capture = std::make_unique<KeyedCapture>(
+        std::vector<Station>{{"CQ DE K1ABC K1ABC K ", 600, 25, 1500}}, true, rate);
+    auto& source = *capture;
+    Receiver receiver;
+    receiver.setDecoderEngine(DecoderEngine::Vail);
+    receiver.start(-1, ReceiverMode::SdrIq, range, decoderCapacity, AudioSource::Recording, {}, rate, std::move(capture));
+    run(receiver, 15, rate);
+    // The same slice hears 600 Hz the whole time. A display-only filter would
+    // immediately reveal an already decoded channel when it moves into range.
+    source.shift(-250);
+    require(receiver.configureDecoder(range, decoderCapacity, -250), "vail: passband retune was ignored.");
+    require(!near(receiver.channels(), 350), "vail: decoded a station outside the passband.");
+    run(receiver, 20, rate);
+    requireCall(receiver.channels(), 350, L"K1ABC", "vail passband expansion");
+}
+
 // What vail lists of these stations in 48 kHz of spectrum.
 std::vector<Channel> listed(const std::vector<Station>& stations, double seconds, double image = 0) {
     const int rate = 48000;
@@ -255,6 +274,33 @@ void testBusyBand() {
     }
 }
 
+// TCI I/Q feeds a wide, busy band continuously. Vail must keep the interface
+// poll responsive and honor a small decoder limit without stalling.
+void testBusyTciIq() {
+    constexpr int rate = 48000;
+    std::vector<Station> stations;
+    for (int hz = -18000; hz <= 18000; hz += 1500)
+        stations.push_back({"CQ DE K1ABC K1ABC K ", static_cast<double>(hz), 25, 200});
+    Receiver receiver;
+    receiver.setDecoderEngine(DecoderEngine::Vail);
+    auto capture = std::make_unique<KeyedCapture>(stations, true, rate);
+    const auto& source = *capture;
+    receiver.start(-1, ReceiverMode::TciIq, {{-rate / 2, rate / 2}}, 5, AudioSource::Recording, {}, rate,
+                   std::move(capture));
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (source.framesRead() < 14 * rate) {
+        if (!receiver.poll(std::chrono::milliseconds(10))) {
+            require(std::chrono::steady_clock::now() < deadline, "vail TCI busy band: decoder stopped progressing.");
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+    const auto channels = receiver.channels();
+    require(!channels.empty() && channels.size() <= 5, "vail TCI busy band: wrong channel count.");
+    require(std::any_of(channels.begin(), channels.end(), [](const auto& channel) {
+        return channel.text.find(L"K1ABC") != std::wstring::npos;
+    }), "vail TCI busy band: no channel was decoded.");
+}
+
 // What follows a callsign takes nothing from it: neither more text nor silence.
 void testAfterCall() {
     requireCall(listed({{"CQ DE K1ABC K1ABC TEXT ALL WX QTC TEXT ALL WX QTC TEXT ALL WX QTC ", 5000, 30, 30}}, 24),
@@ -298,8 +344,10 @@ int main() {
         test([&, engine = engine, name = name] { testAudio(engine, name); });
         test([&, engine = engine, name = name] { testIq(engine, name); });
     }
+    test(testVailPassband);
     test(testList);
     test(testBusyBand);
+    test(testBusyTciIq);
     test(testAfterCall);
     test(testSwitch);
     return failures != 0;

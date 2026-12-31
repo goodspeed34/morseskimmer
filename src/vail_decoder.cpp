@@ -33,8 +33,8 @@ constexpr int sliceStep = searchHigh - searchLow + 1 - 16;
 // The engines decode this many 10.625 ms frames at a time.
 constexpr int batchFrames = 8;
 constexpr double frameSeconds = 0.010625;
-// The engines share this many hypotheses, at 0.2 us each and frame: at most a third of a processor.
-constexpr int audioEffort = 10000, iqEffort = 16000;
+// Match vail-cli's shared hypothesis budget before adapting to processor load.
+constexpr int audioEffort = 12500, iqEffort = 16000, iqEffortPerEngine = 360;
 constexpr double pitchOrigin = 200, pitchBin = 7.8125; // vail reports slice bins as pitches on this scale.
 constexpr int pinRadius = 10;                          // Bins within which a pin takes an existing channel.
 
@@ -118,7 +118,9 @@ public:
 
     void wait() {
         if (!pending_) return;
-        work();
+        // Keep the UI thread free while background workers decode; only run
+        // the jobs here if no worker thread could be created.
+        if (threads_.empty()) work();
         std::unique_lock<std::mutex> lock(mutex_);
         idle_.wait(lock, [this] { return busy_ == 0; });
         pending_ = false;
@@ -169,8 +171,12 @@ private:
 };
 
 unsigned workerCount() {
-    // Leave a core for the interface, which makes the spectra.
-    return std::clamp(std::thread::hardware_concurrency(), 2u, 9u) - 1;
+    // Leave the UI thread and two more logical processors for painting, input
+    // and the rest of the desktop. A wide, busy TCI IQ band can keep every
+    // Vail worker busy continuously; using all cores made the window freeze
+    // at 100% CPU even when only a few channels were shown.
+    const unsigned cores = std::thread::hardware_concurrency();
+    return cores > 3 ? std::min(cores - 3, 7u) : 1u;
 }
 
 class VailDecoder final : public CwDecoder {
@@ -290,7 +296,7 @@ public:
     void visitChannels(const Visitor& visit) const override {
         std::vector<const Track*> shown;
         for (const auto& track : tracks_)
-            if (locked(track.state) || (visible(track) && inRange(track) && !hasOlderTwin(track))) shown.push_back(&track);
+            if (locked(track.state) || (visible(track) && inRange(track.bin) && !hasOlderTwin(track))) shown.push_back(&track);
         // The channels already on screen keep their places when there are more than the limit.
         std::sort(shown.begin(), shown.end(), [](const Track* a, const Track* b) {
             return std::make_tuple(!locked(a->state), a->shownSince, a->key()) <
@@ -350,8 +356,8 @@ private:
     double toHz(int bin) const { return (bin - bins_ / 2) * binHz_; }
     static bool visible(const Track& track) { return track.shown && !track.shadow; }
     bool quiet(const Track& track) const { return frame_ - track.changed >= quietFrames; }
-    bool inRange(const Track& track) const {
-        const auto hz = std::lround(toHz(track.bin));
+    bool inRange(int bin) const {
+        const auto hz = std::lround(toHz(bin));
         return hz >= low_ && hz < high_;
     }
 
@@ -387,7 +393,16 @@ private:
         }
         engines_ = std::move(chosen);
         instances_.clear();
-        for (const auto& engine : engines_) instances_.push_back(engine.api.get());
+        for (const auto& engine : engines_) {
+            // Keep the full spectrum for noise estimation. Reused slices may
+            // have moved across either edge of the passband during a retune.
+            std::array<std::uint8_t, VAIL_N_BINS> excluded;
+            for (int bin = 0; bin < VAIL_N_BINS; ++bin)
+                excluded[bin] = !inRange(engine.start + bin);
+            API_Exclude(engine.api.get(), excluded.data());
+            instances_.push_back(engine.api.get());
+        }
+        effort_ = effort_ ? std::clamp(effort_, fullEffort() / 16, fullEffort()) : fullEffort();
     }
 
     void clearHistory() {
@@ -456,7 +471,9 @@ private:
         if (frame_ / checkFrames != previous / checkFrames) checkTracks();
     }
 
-    int fullEffort() const { return iq_ ? iqEffort : audioEffort; }
+    int fullEffort() const {
+        return iq_ ? std::max(iqEffort, iqEffortPerEngine * static_cast<int>(engines_.size())) : audioEffort;
+    }
 
     void releasePin() {
         const auto serial = std::exchange(pinned_, 0);
@@ -708,7 +725,7 @@ private:
     std::uint32_t lastSerial_ = 0, pinned_ = 0;
     std::uint32_t random_ = 2463534242u;
     float dither_ = 0;
-    int effort_ = fullEffort();
+    int effort_ = 0;
     std::vector<float> input_, history_;
     Batch batch_, job_; // The spectra being made, and the ones the engines are decoding.
     long frame_ = 0, historyStart_ = 0; // Frames the engines have decoded.
