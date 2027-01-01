@@ -3,6 +3,7 @@
 
 #include "decoder.h"
 #include "desktop_audio.h"
+#include "soapy_sdr.h"
 #include "spy_server.h"
 #include "tci.h"
 
@@ -21,7 +22,7 @@
 #include <vector>
 
 constexpr int decoderCapacity = 32;
-enum class ReceiverMode { Audio, SdrIq, SdrConsole, TciAf, TciIq, SpyServer };
+enum class ReceiverMode { Audio, SdrIq, SdrConsole, TciAf, TciIq, SpyServer, SoapySdr };
 
 constexpr bool isAudioMode(ReceiverMode mode) {
     return mode == ReceiverMode::Audio || mode == ReceiverMode::TciAf;
@@ -31,8 +32,13 @@ constexpr bool isTciMode(ReceiverMode mode) {
     return mode == ReceiverMode::TciAf || mode == ReceiverMode::TciIq;
 }
 
+// SDRs that Morse Skimmer tunes without CAT.
+constexpr bool isTunableSdr(ReceiverMode mode) {
+    return mode == ReceiverMode::SpyServer || mode == ReceiverMode::SoapySdr;
+}
+
 constexpr bool isServerTuned(ReceiverMode mode) {
-    return isTciMode(mode) || mode == ReceiverMode::SpyServer;
+    return isTciMode(mode) || isTunableSdr(mode);
 }
 
 constexpr bool isLocalMode(ReceiverMode mode) {
@@ -52,6 +58,7 @@ inline bool supportsSampleRate(ReceiverMode mode, long rate) {
     if (mode == ReceiverMode::TciIq)
         return std::find(tciIqSampleRates.begin(), tciIqSampleRates.end(), rate) != tciIqSampleRates.end();
     if (mode == ReceiverMode::SpyServer) return rate >= 8000 && rate <= maxSpyServerSampleRate;
+    if (mode == ReceiverMode::SoapySdr) return rate >= minSoapySdrSampleRate && rate <= maxSoapySdrSampleRate;
     return std::find(audioSampleRates.begin(), audioSampleRates.end(), rate) != audioSampleRates.end();
 }
 
@@ -155,7 +162,7 @@ public:
                AudioSource source = AudioSource::Recording, const std::wstring& playbackId = {},
                int sampleRate = defaultAudioSampleRate, std::unique_ptr<DesktopAudioCapture> stream = {});
     TciCapture* tci() const { return dynamic_cast<TciCapture*>(playback_.get()); }
-    SpyServerCapture* spyServer() const { return dynamic_cast<SpyServerCapture*>(playback_.get()); }
+    TunableCapture* tunableSdr() const { return dynamic_cast<TunableCapture*>(playback_.get()); }
     CaptureSpectrum spectrumInfo() { return playback_ ? playback_->spectrumInfo() : CaptureSpectrum{}; }
     ReceiverBand band() const { return receiverBand(mode_, sampleRate_); }
     void updateCaptureSpectrum(CaptureSpectrum info);

@@ -956,7 +956,7 @@ private:
             static_cast<long>(maxWaterfallScale)));
     }
 
-    bool capturing() const { return receiver_.running() || connectingTci_ || connectingSpyServer_; }
+    bool capturing() const { return receiver_.running() || connectingTci_ || connectingSdr_; }
 
     void showInputGain() {
         wxDialog dialog(this, wxID_ANY, _("Input Gain"));
@@ -1008,7 +1008,7 @@ private:
 
     void stop() {
         connectingTci_.reset();
-        connectingSpyServer_.reset();
+        connectingSdr_.reset();
         receiver_.stop();
         resetTciSpotConnection();
         inputMeter_->update({}, false);
@@ -1063,7 +1063,8 @@ private:
             }
         }
         const wxString state = connectingTci_ ? _("Connecting to TCI…") :
-                               connectingSpyServer_ ? _("Connecting to SpyServer…") :
+                               connectingSdr_ ? (settings_.mode == ReceiverMode::SoapySdr ? _("Opening the SDR...")
+                                                                                      : _("Connecting to SpyServer…")) :
                                receiver_.running() ? (blind_ ? _("Blind mode") : _("Receiving")) : _("Receiver stopped");
         SetStatusText(state, 0);
         SetStatusText(wxString::Format(_("Decoders %zu / %d"), channels_.size(), decoderLimit(settings_.misc)), 1);
@@ -1072,6 +1073,7 @@ private:
         wxString radio = radioName(settings_.radio.backend);
         if (console) radio = "SDRConsole V3";
         else if (settings_.mode == ReceiverMode::SpyServer) radio = "SpyServer";
+        else if (settings_.mode == ReceiverMode::SoapySdr) radio = "SoapySDR";
         else if (tciMode) radio = settings_.mode == ReceiverMode::TciAf ? _("TCI AF") : _("TCI IQ");
 #ifdef _WIN32
         if (usingN1mm() && !catDial_) radio = n1mmError_.empty() ? _("Waiting for N1MM Radio broadcasts") : n1mmError_;
@@ -2029,7 +2031,7 @@ private:
     }
 
     std::int64_t dialFrequency() const {
-        if (settings_.mode == ReceiverMode::SpyServer) return rfOrigin();
+        if (isTunableSdr(settings_.mode)) return rfOrigin();
         if (isTciMode(settings_.mode)) {
             const auto* tci = receiver_.tci();
             return tci ? tci->dialFrequency() : 0;
@@ -2062,7 +2064,7 @@ private:
     }
 
     bool hasStreamSpectrum() const {
-        return settings_.mode == ReceiverMode::SdrConsole || settings_.mode == ReceiverMode::SpyServer;
+        return settings_.mode == ReceiverMode::SdrConsole || isTunableSdr(settings_.mode);
     }
 
     Receiver::Spectrum filteredSpectrum(Receiver::Spectrum spectrum) const {
@@ -2128,6 +2130,11 @@ private:
                 const auto& after = next.spyServer;
                 audioChanged |= std::tie(before.host, before.port, before.centerHz) !=
                                 std::tie(after.host, after.port, after.centerHz);
+            } else if (next.mode == ReceiverMode::SoapySdr) {
+                const auto options = [](const SoapySdrSettings& sdr) {
+                    return std::tie(sdr.device, sdr.sampleRate, sdr.centerHz, sdr.antenna, sdr.gain, sdr.options, sdr.ppm);
+                };
+                audioChanged |= options(next.soapySdr) != options(previous.soapySdr);
             } else if (next.mode == ReceiverMode::SdrConsole) {
                 audioChanged |= consoleOptions(next.sdrConsole) != consoleOptions(previous.sdrConsole);
             } else {
@@ -2290,9 +2297,10 @@ private:
             message_.clear();
             return;
         }
-        if (settings_.mode == ReceiverMode::SpyServer) {
+        if (isTunableSdr(settings_.mode)) {
             captureSpectrum_ = {};
-            connectingSpyServer_ = std::make_unique<SpyServerCapture>(settings_.spyServer);
+            if (settings_.mode == ReceiverMode::SoapySdr) connectingSdr_ = openSoapySdr(settings_.soapySdr);
+            else connectingSdr_ = std::make_unique<SpyServerCapture>(settings_.spyServer);
             message_.clear();
             return;
         }
@@ -2347,8 +2355,8 @@ private:
 #endif
 
     void request(std::int64_t hz, bool automatic = false, bool remote = false) {
-        if (settings_.mode == ReceiverMode::SpyServer) {
-            if (auto* spy = receiver_.spyServer(); spy && hz) spy->requestFrequency(hz);
+        if (isTunableSdr(settings_.mode)) {
+            if (auto* sdr = receiver_.tunableSdr(); sdr && hz) sdr->requestFrequency(hz);
             return;
         }
         if (isTciMode(settings_.mode)) {
@@ -2397,9 +2405,9 @@ private:
 
     bool canQsy(std::int64_t hz) const {
         if (hz < 1 || hz > 100000000000LL || settingsOpen_) return false;
-        if (settings_.mode == ReceiverMode::SpyServer) {
-            const auto* spy = receiver_.spyServer();
-            return spy && spy->canTune(hz);
+        if (isTunableSdr(settings_.mode)) {
+            const auto* sdr = receiver_.tunableSdr();
+            return sdr && sdr->canTune(hz);
         }
         return isTciMode(settings_.mode) ? receiver_.tci() != nullptr :
             settings_.radio.backend != RadioBackend::None && !radioReadOnly(settings_.radio.backend) &&
@@ -2467,8 +2475,10 @@ private:
                 if (!atEnd()) return "Usage: SKIMMER/QSY <kHz>";
                 if (isServerTuned(settings_.mode)) {
                     if (isTciMode(settings_.mode) && !receiver_.tci()) return "Start the TCI receiver before tuning.";
-                    if (settings_.mode == ReceiverMode::SpyServer && !receiver_.spyServer())
+                    if (settings_.mode == ReceiverMode::SpyServer && !receiver_.tunableSdr())
                         return "Start the SpyServer receiver before tuning.";
+                    if (settings_.mode == ReceiverMode::SoapySdr && !receiver_.tunableSdr())
+                        return "Start the SDR before tuning.";
                     request(hz, false, true);
                     return {};
                 }
@@ -2620,7 +2630,7 @@ private:
             case ReadDial: request(0); break;
             case Tune: {
                 if (isServerTuned(settings_.mode)) {
-                    if (!receiver_.tci() && !receiver_.spyServer()) break;
+                    if (!receiver_.tci() && !receiver_.tunableSdr()) break;
                 } else {
                     if (pending_.valid() || radioReadOnly(settings_.radio.backend)) break;
                     if (settings_.radio.backend == RadioBackend::None) { setup(); break; }
@@ -2643,8 +2653,10 @@ private:
                 wxLongLong_t hz;
                 if (!dialog.GetValue().ToLongLong(&hz) || hz < 1 || hz > 100000000000LL)
                     throw std::runtime_error("Enter a positive frequency in hertz, up to 100 GHz.");
-                if (auto* spy = receiver_.spyServer(); spy && !spy->canTune(hz))
-                    throw std::runtime_error("The frequency is outside the tuning range allowed by SpyServer.");
+                if (auto* sdr = receiver_.tunableSdr(); sdr && !sdr->canTune(hz))
+                    throw std::runtime_error(settings_.mode == ReceiverMode::SoapySdr
+                        ? "The frequency is outside the SDR's tuning range."
+                        : "The frequency is outside the tuning range allowed by SpyServer.");
                 qsy(hz, this);
                 break;
             }
@@ -2689,13 +2701,13 @@ private:
 #ifdef _WIN32
             if (usingN1mm() && !settingsOpen_ && now >= nextN1mmRead_) readN1mmDial(now);
 #endif
-            if (auto* spy = receiver_.spyServer()) spy->service();
-            if (connectingSpyServer_) {
-                connectingSpyServer_->service();
-                if (connectingSpyServer_->ready()) {
-                    captureSpectrum_ = connectingSpyServer_->spectrumInfo();
+            if (auto* sdr = receiver_.tunableSdr()) sdr->service();
+            if (connectingSdr_) {
+                connectingSdr_->service();
+                if (connectingSdr_->ready()) {
+                    captureSpectrum_ = connectingSdr_->spectrumInfo();
                     receiver_.start(-1, settings_.mode, {}, decoderLimit(settings_.misc), AudioSource::Recording, {},
-                                    captureSpectrum_.sampleRate, std::move(connectingSpyServer_));
+                                    captureSpectrum_.sampleRate, std::move(connectingSdr_));
                     applyDecodeRange();
                     display_.clear();
                     status();
@@ -2763,6 +2775,7 @@ private:
             updateChannels({});
             status();
             const auto title = settings_.mode == ReceiverMode::SpyServer ? _("SpyServer receiver") :
+                               settings_.mode == ReceiverMode::SoapySdr ? wxString("SoapySDR") :
                                isTciMode(settings_.mode) ? _("TCI receiver") : _("Audio input");
             wxMessageBox(exceptionMessage(error), title,
                          wxOK | messageIcon(wxICON_WARNING), this);
@@ -2823,7 +2836,7 @@ private:
     ProfileUI profiles_;
     Receiver receiver_;
     std::unique_ptr<TciCapture> connectingTci_;
-    std::unique_ptr<SpyServerCapture> connectingSpyServer_;
+    std::unique_ptr<TunableCapture> connectingSdr_;
     SignalDisplay display_;
     AppSettings settings_;
     SkimmerNetwork network_;

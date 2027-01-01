@@ -61,7 +61,7 @@ sources = files('src/wx_main.cpp', 'src/cairo_display.cpp', 'src/gl_waterfall.cp
                 'src/network.cpp', 'src/sdr_console.cpp')
 receiver_sources = files('src/receiver.cpp', 'src/morsedec_decoder.cpp', 'src/vail_decoder.cpp',
                          'src/bandmap_labels.cpp', 'src/desktop_audio.cpp', 'src/tci.cpp')
-receiver_sources += files('src/spy_server.cpp')
+receiver_sources += files('src/spy_server.cpp', 'src/soapy_sdr.cpp')
 boost = dependency('boost', version: '>=1.74')
 deps = [morsedec_dep, vail_dep, cairo, audio, dependency('threads'), boost]
 args = []
@@ -150,6 +150,12 @@ else
   endif
 endif
 
+soapysdr = dependency('SoapySDR', version: '>=0.8', required: get_option('soapysdr'))
+if soapysdr.found()
+  deps += soapysdr
+  args += '-DMS_SOAPYSDR'
+endif
+
 receiver_lib = static_library('receiver', receiver_sources, cpp_args: args, dependencies: deps)
 executable('MorseSkimmer', sources, link_with: receiver_lib, include_directories: include_directories('.'),
            cpp_args: args, link_args: link_args + (msvc ? ['/MANIFEST:NO'] : []), dependencies: deps,
@@ -186,6 +192,12 @@ test('tci', tci_test, timeout: 20)
 spy_server_test = executable('test-spy-server', 'tests/spy_server.cpp', link_with: receiver_lib,
                              dependencies: deps, cpp_args: args, link_args: link_args)
 test('spy-server', spy_server_test, timeout: 15)
+
+# An empty plugin path keeps attached radios out of the test.
+soapy_sdr_test = executable('test-soapy-sdr', 'tests/soapy_sdr.cpp', link_with: receiver_lib,
+                            dependencies: deps, cpp_args: args, link_args: link_args)
+test('soapy-sdr', soapy_sdr_test, timeout: 30,
+     env: {'SOAPY_SDR_ROOT': meson.current_build_dir() / 'no-soapysdr-modules', 'SOAPY_SDR_PLUGIN_PATH': ''})
 
 waterfall_test = executable('test-waterfall', 'tests/waterfall.cpp', link_with: receiver_lib,
                             dependencies: deps, cpp_args: args, link_args: link_args)

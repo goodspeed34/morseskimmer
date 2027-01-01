@@ -27,6 +27,15 @@ public:
     virtual CaptureSpectrum spectrumInfo() { return {}; }
 };
 
+// An SDR that Morse Skimmer tunes itself. It connects in the background: call service() regularly, which throws its errors.
+class TunableCapture : public DesktopAudioCapture {
+public:
+    virtual void service() = 0;
+    virtual bool ready() const = 0;
+    virtual bool canTune(std::int64_t hz) const = 0;
+    virtual void requestFrequency(std::int64_t hz) = 0;
+};
+
 bool desktopAudioAvailable();
 std::vector<PlaybackDevice> desktopAudioOutputs();
 std::unique_ptr<DesktopAudioCapture> openDesktopAudio(const std::wstring& outputId, int rate, int channels);

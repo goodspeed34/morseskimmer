@@ -47,6 +47,7 @@ wxString receiverName(long mode) {
         case ReceiverMode::TciAf: return "TCI AF";
         case ReceiverMode::TciIq: return "TCI IQ";
         case ReceiverMode::SpyServer: return "SpyServer";
+        case ReceiverMode::SoapySdr: return "SoapySDR";
     }
     return "-";
 }

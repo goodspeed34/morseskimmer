@@ -745,6 +745,108 @@ msgstr "正在连接 SpyServer…"
 msgid "SpyServer receiver"
 msgstr "SpyServer 接收机"
 
+msgid "SoapySDR (unavailable)"
+msgstr "SoapySDR（不可用）"
+
+msgid "SDR device"
+msgstr "SDR 设备"
+
+msgid "SDR bandwidth"
+msgstr "SDR 带宽"
+
+msgid "SDR center frequency (Hz)"
+msgstr "SDR 中心频率（Hz）"
+
+msgid "SDR gain"
+msgstr "SDR 增益"
+
+msgid "SDR antenna"
+msgstr "SDR 天线"
+
+msgid "SDR frequency correction (ppm)"
+msgstr "SDR 频率校正（ppm）"
+
+msgid "SDR driver settings"
+msgstr "SDR 驱动设置"
+
+msgid "First available device"
+msgstr "第一个可用设备"
+
+msgid "Driver default"
+msgstr "驱动默认值"
+
+msgid "Find..."
+msgstr "查找…"
+
+msgid "Find SDRs"
+msgstr "查找 SDR"
+
+msgid "Looking for SDRs..."
+msgstr "正在查找 SDR…"
+
+msgid "Choose an SDR."
+msgstr "请选择 SDR。"
+
+msgid "List the connected SDRs."
+msgstr "列出已连接的 SDR。"
+
+msgid "Opening the SDR..."
+msgstr "正在打开 SDR…"
+
+msgid "Morse Skimmer tunes the SDR directly."
+msgstr "Morse Skimmer 直接调谐 SDR。"
+
+msgid "Enter SoapySDR device arguments such as driver=rtlsdr, or leave blank to use the first device."
+msgstr "输入 SoapySDR 设备参数，例如 driver=rtlsdr；留空则使用第一个设备。"
+
+msgid "Choose how much spectrum to receive around the center. More bandwidth takes more processor time."
+msgstr "选择中心频率周围的接收带宽。带宽越大，占用的处理器时间越多。"
+
+msgid "Set the RF frequency at the center of the waterfall."
+msgstr "设置瀑布图中心的射频频率。"
+
+msgid "Leave blank for automatic gain. Otherwise enter a gain in dB, or elements such as LNA=16, VGA=20. SDRplay uses gain reductions, such as IFGR=40, RFGR=4."
+msgstr "留空则使用自动增益。也可输入以 dB 为单位的增益，或各级增益，例如 LNA=16, VGA=20。SDRplay 使用增益衰减量，例如 IFGR=40, RFGR=4。"
+
+msgid "Enter the antenna port name, or leave blank to use the driver's default."
+msgstr "输入天线端口名称，或留空以使用驱动默认值。"
+
+msgid "Correct the SDR's oscillator. Use a positive value if it runs fast."
+msgstr "校正 SDR 的振荡器。振荡器偏快时使用正值。"
+
+msgid "Enter driver settings such as rfnotch_ctrl=true, separated by commas."
+msgstr "输入驱动设置，例如 rfnotch_ctrl=true，多项之间用逗号分隔。"
+
+msgid "No SDR was found. Check its connection and SoapySDR driver."
+msgstr "未找到 SDR。请检查连接和 SoapySDR 驱动。"
+
+msgid "Enter the SDR center frequency in hertz."
+msgstr "请输入以赫兹为单位的 SDR 中心频率。"
+
+msgid "Enter an SDR frequency correction between -1000 and 1000 ppm."
+msgstr "请输入 -1000 到 1000 ppm 之间的 SDR 频率校正值。"
+
+msgid "The frequency is outside the SDR's tuning range."
+msgstr "该频率超出 SDR 的调谐范围。"
+
+msgid "Could not open the SDR."
+msgstr "无法打开 SDR。"
+
+msgid "The SDR offers no usable sample rate."
+msgstr "SDR 没有可用的采样率。"
+
+msgid "Timed out waiting for I/Q data from the SDR."
+msgstr "等待 SDR 的 I/Q 数据超时。"
+
+msgid "Enter the SDR gain in dB, or by element such as LNA=16, VGA=20."
+msgstr "请输入以 dB 为单位的 SDR 增益，或各级增益，例如 LNA=16, VGA=20。"
+
+msgid "Set the SDRplay gain reductions by element, such as IFGR=40, RFGR=4."
+msgstr "请按各级设置 SDRplay 增益衰减量，例如 IFGR=40, RFGR=4。"
+
+msgid "This build of Morse Skimmer does not include SoapySDR."
+msgstr "此版本的 Morse Skimmer 不包含 SoapySDR。"
+
 msgid "SpyServer tunes the I/Q center directly."
 msgstr "SpyServer 直接调节 I/Q 中心频率。"
 

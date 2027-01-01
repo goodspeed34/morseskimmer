@@ -16,6 +16,9 @@
   permissive license. [PortAudio MSYS2 source and packaging](https://packages.msys2.org/base/mingw-w64-portaudio)
 - [Boost.Beast and Boost.Asio](https://www.boost.org/) provide the TCI WebSocket
   transport under the [Boost Software License 1.0](https://www.boost.org/LICENSE_1_0.txt).
+- [SoapySDR](https://github.com/pothosware/SoapySDR) optionally provides access to
+  SDR hardware under the Boost Software License 1.0. Its device drivers are
+  separate plugins with their own licenses.
 - [MinGW-w64 winpthreads](https://www.mingw-w64.org/) supplies the threading
   runtime in MinGW builds. Its notice is included in MinGW packages as
   `WINPTHREADS-COPYING`.
