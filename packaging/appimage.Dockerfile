@@ -26,7 +26,7 @@ COPY . /src/
 # application, so the narrower compile below has to name it for the install
 # step further down.
 RUN LDFLAGS="-Wl,--gc-sections,--as-needed" meson setup build --buildtype=release \
-      -Db_lto=true -Dappimage=true \
+      -Db_lto=true -Dappimage=true -Dsoapysdr=disabled \
  && meson compile -C build MorseSkimmer morseskimmer-zh_CN-catalog \
  && meson test -C build --print-errorlogs
 

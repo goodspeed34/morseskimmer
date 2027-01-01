@@ -190,6 +190,7 @@ On Linux, also install the OpenGL and PulseAudio development files.
 For SDRs, install the SoapySDR 0.8 development files and your device's
 SoapySDR driver. Meson includes SoapySDR when it finds it. Use
 `-Dsoapysdr=enabled` to require it or `-Dsoapysdr=disabled` to leave it out.
+The AppImage omits SoapySDR because it does not bundle device plugins.
 
 ```sh
 meson setup build --buildtype=release

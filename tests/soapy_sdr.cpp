@@ -41,20 +41,22 @@ double level(const std::vector<Sample>& iq, double hz, double rate, double fullS
 }
 
 void testRates() {
-    const auto check = [](const std::vector<std::pair<double, double>>& ranges, int wanted, double rate, int factor) {
+    const auto check = [](const std::vector<SoapySdrRateRange>& ranges, int wanted, double rate, int factor) {
         const auto chosen = chooseSoapySdrRate(ranges, wanted);
         require(std::abs(chosen.hardwareRate - rate) < 1 && chosen.decimation == factor,
                 "Wrong device rate for " + std::to_string(wanted) + " Hz: " + std::to_string(chosen.hardwareRate) +
                 " / " + std::to_string(chosen.decimation));
     };
-    std::vector<std::pair<double, double>> sdrplay{{2e6, 10.66e6}};
+    std::vector<SoapySdrRateRange> sdrplay{{2e6, 10.66e6}};
     for (const double rate : {62500., 96000., 125000., 192000., 250000., 384000., 500000., 768000., 1e6})
-        sdrplay.emplace_back(rate, rate);
+        sdrplay.push_back({rate, rate});
     check(sdrplay, 48000, 192000, 4);
     check(sdrplay, 96000, 384000, 4);
     check(sdrplay, 192000, 768000, 4);
     check(sdrplay, 384000, 2304000, 6);
-    const std::vector<std::pair<double, double>> rtl{{225001, 300000}, {900001, 3200000}};
+    const std::vector<SoapySdrRateRange> rtl{{225001, 300000}, {900001, 3200000}};
+    check({{370000, 410000, 20000}}, 96000, 390000, 4);
+    check({{380000, 410000, 20000}}, 96000, 380000, 4);
     check(rtl, 96000, 960000, 10);
     check(rtl, 192000, 960000, 5);
     check({{2.5e6, 2.5e6}, {10e6, 10e6}}, 96000, 2.5e6, 26);
@@ -94,7 +96,8 @@ void testDecimator() {
 
 #ifdef MS_SOAPYSDR
 constexpr double stationHz = 14032000, strongHz = 14150000;
-std::atomic<int> openDevices{0};
+std::atomic<int> openDevices{0}, openStreams{0};
+std::atomic<bool> failActivation{false};
 
 // Has a DC spike and a mirror image, as zero-IF receivers do.
 class FakeDevice final : public SoapySDR::Device {
@@ -116,12 +119,19 @@ public:
     SoapySDR::Stream* setupStream(const int, const std::string& format, const std::vector<size_t>&,
                                   const SoapySDR::Kwargs&) override {
         require(format == SOAPY_SDR_CF32, "Unexpected stream format.");
+        ++openStreams;
         return reinterpret_cast<SoapySDR::Stream*>(this);
     }
-    void closeStream(SoapySDR::Stream*) override {}
+    void closeStream(SoapySDR::Stream*) override { --openStreams; }
     size_t getStreamMTU(SoapySDR::Stream*) const override { return 4096; }
-    int activateStream(SoapySDR::Stream*, const int, const long long, const size_t) override { return 0; }
-    int deactivateStream(SoapySDR::Stream*, const int, const long long) override { return 0; }
+    int activateStream(SoapySDR::Stream*, const int, const long long, const size_t) override {
+        if (failActivation) throw std::runtime_error("Activation failed");
+        return 0;
+    }
+    int deactivateStream(SoapySDR::Stream*, const int, const long long) override {
+        if (failActivation) throw std::runtime_error("Deactivation failed");
+        return 0;
+    }
     int readStream(SoapySDR::Stream*, void* const* buffers, const size_t count, int&, long long&, const long) override {
         auto* out = static_cast<std::complex<float>*>(buffers[0]);
         for (size_t i = 0; i < count; ++i, ++sample_) {
@@ -222,6 +232,10 @@ void testErrors() {
         require(message.find(text) != std::string::npos, "Expected an error with \"" + text + "\", got: " + message);
     };
     auto settings = fakeSettings();
+    failActivation = true;
+    rejects(settings, "Activation failed");
+    failActivation = false;
+    require(!openStreams, "Activation failure leaked a stream.");
     settings.antenna = "C";
     rejects(settings, "Available: A, B");
     settings = fakeSettings();

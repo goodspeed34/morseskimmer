@@ -38,8 +38,12 @@ struct SoapySdrRate {
     int decimation = 0; // 0 when the device has no usable rate.
 };
 
+struct SoapySdrRateRange {
+    double low, high, step = 0;
+};
+
 // Chooses a device rate and an integer decimation for the wanted output rate.
-SoapySdrRate chooseSoapySdrRate(const std::vector<std::pair<double, double>>& ranges, int wanted);
+SoapySdrRate chooseSoapySdrRate(const std::vector<SoapySdrRateRange>& ranges, int wanted);
 
 // Low-pass filters interleaved I/Q and keeps one sample in every factor.
 class IqDecimator {

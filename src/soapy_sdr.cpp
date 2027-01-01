@@ -46,20 +46,32 @@ float dot(const float* a, const float* b, std::size_t count) {
 }
 }
 
-SoapySdrRate chooseSoapySdrRate(const std::vector<std::pair<double, double>>& ranges, int wanted) {
+SoapySdrRate chooseSoapySdrRate(const std::vector<SoapySdrRateRange>& ranges, int wanted) {
     SoapySdrRate best;
     double bestCost = 0;
-    for (const auto& [low, high] : ranges) {
+    for (const auto& range : ranges) {
+        const double low = range.low, high = range.high, step = range.step;
         if (!(high > 0) || high < low) continue;
         for (int factor = 1; factor <= 512; ++factor) {
-            const double rate = std::clamp(static_cast<double>(wanted) * factor, low, high);
-            const double output = rate / factor;
-            if (output < minSoapySdrSampleRate || output > maxSoapySdrSampleRate) continue;
-            // Come close to the wanted rate, avoid a DC spike in view, then prefer the least work.
-            const double cost = 2 * std::abs(std::log(output / wanted)) + (factor < offsetDecimation ? 1 : 0) + rate * 1e-9;
-            if (!best.decimation || cost < bestCost) {
-                best = {rate, factor};
-                bestCost = cost;
+            const double target = std::clamp(static_cast<double>(wanted) * factor, low, high);
+            // Check both neighbors since one can fall outside the decoder's limits.
+            const auto consider = [&](double rate) {
+                if (rate < low || rate > high) return;
+                const double output = rate / factor;
+                if (output < minSoapySdrSampleRate || output > maxSoapySdrSampleRate) return;
+                // Come close to the wanted rate, avoid a DC spike in view, then prefer the least work.
+                const double cost = 2 * std::abs(std::log(output / wanted)) + (factor < offsetDecimation ? 1 : 0) + rate * 1e-9;
+                if (!best.decimation || cost < bestCost) {
+                    best = {rate, factor};
+                    bestCost = cost;
+                }
+            };
+            if (step > 0) {
+                const double below = low + std::floor((target - low) / step) * step;
+                consider(below);
+                consider(below + step);
+            } else {
+                consider(target);
             }
         }
     }
@@ -159,10 +171,12 @@ struct OpenStream {
     explicit OpenStream(SoapySDR::Device& owner)
         : device(owner), stream(owner.setupStream(SOAPY_SDR_RX, SOAPY_SDR_CF32, {channel})) {
         if (!stream) throw std::runtime_error("Could not open the SDR's I/Q stream.");
-        const int result = device.activateStream(stream);
-        if (result) {
+        try {
+            const int result = device.activateStream(stream);
+            if (result) throw std::runtime_error(std::string("Could not start the SDR: ") + SoapySDR::errToStr(result));
+        } catch (...) {
             close();
-            throw std::runtime_error(std::string("Could not start the SDR: ") + SoapySDR::errToStr(result));
+            throw;
         }
     }
     ~OpenStream() { close(); }
@@ -172,8 +186,12 @@ struct OpenStream {
     void close() noexcept {
         try {
             device.deactivateStream(stream);
+        } catch (...) {
+            // Still release the stream if deactivation failed.
+        }
+        try {
             device.closeStream(stream);
-        } catch (const std::exception&) {
+        } catch (...) {
             // The device is closed next.
         }
     }
@@ -264,14 +282,14 @@ private:
                                          ". Available: " + joined(antennas));
             device.setAntenna(SOAPY_SDR_RX, channel, settings_.antenna);
         }
-        std::vector<std::pair<double, double>> rates;
+        std::vector<SoapySdrRateRange> rates;
         for (const auto& range : device.getSampleRateRange(SOAPY_SDR_RX, channel))
-            rates.emplace_back(range.minimum(), range.maximum());
+            rates.push_back({range.minimum(), range.maximum(), range.step()});
         const auto rate = chooseSoapySdrRate(rates, settings_.sampleRate);
         if (!rate.decimation) throw std::runtime_error("The SDR offers no usable sample rate.");
         device.setSampleRate(SOAPY_SDR_RX, channel, rate.hardwareRate);
         const double actual = device.getSampleRate(SOAPY_SDR_RX, channel);
-        if (std::abs(actual / rate.hardwareRate - 1) > 0.01)
+        if (!std::isfinite(actual) || std::abs(actual / rate.hardwareRate - 1) > 0.01)
             throw std::runtime_error("The SDR did not accept its sample rate.");
         for (const auto& [key, value] : SoapySDR::KwargsFromString(settings_.options)) device.writeSetting(key, value);
         setGain(device);
