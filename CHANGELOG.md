@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed the waterfall stopping at 1,024 columns in wide or maximized windows.
+
 - Added native reception from SDRs through SoapySDR in source builds, with
   tuning, gain, antenna, frequency correction and driver settings.
 

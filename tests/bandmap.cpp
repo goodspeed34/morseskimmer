@@ -529,7 +529,7 @@ void verifyAdaptiveWaterfall() {
     const FrequencyView wide{0, 385, band.low, 1000};
     const FrequencyView zoomed{0, 101, carrierHz - 50, 1};
     const auto greenAt = [&](const FrequencyView& view, int hz, int column) {
-        return display.pixels()[view.yAt(hz) * SignalDisplay::columns + column].green;
+        return display.pixels()[view.yAt(hz) * display.columns() + column].green;
     };
     display.project(wide, band, wide.bottom);
     check(greenAt(wide, carrierHz, 0) > 240, "A narrow carrier disappeared from the wide waterfall.");
@@ -543,7 +543,7 @@ void verifyAdaptiveWaterfall() {
           "Zoom did not interpolate the original FFT bins.");
     display.project(zoomed, band, zoomed.bottom * 2);
     const int centerRow = zoomed.yAt(carrierHz) * 2;
-    check(display.pixels()[centerRow * SignalDisplay::columns].green > 230,
+    check(display.pixels()[centerRow * display.columns()].green > 230,
           "High-DPI projection moved the carrier away from its ruler position.");
 
     auto panned = zoomed;
@@ -591,13 +591,56 @@ void verifyAdaptiveWaterfall() {
           "A retune to a non-overlapping span kept the previous history.");
 }
 
+void verifyWideWaterfall() {
+    SignalDisplay display;
+    display.configure({50, 50, 50, false});
+    const FrequencyView view{0, 5, -2, 1};
+    const ReceiverBand band{-10, 10, 1};
+    int written = 0;
+    const auto append = [&](int count) {
+        for (int i = 0; i < count; ++i) {
+            const auto level = static_cast<std::uint8_t>(written++ % 7 == 0 ? 255 : 0);
+            display.append({-1, 3, 1}, {level, level, level});
+        }
+    };
+    const auto verifyWidth = [&](int width, int expected) {
+        display.project(view, band, 5);
+        const int right = 10 + width;
+        int x = right - expected;
+        for (auto span : display.historySpans(10, right)) {
+            check(span.x == x, "Gap in wide waterfall history.");
+            for (int i = 0; i < span.count; ++i, ++x) {
+                const auto pixel = display.pixels()[view.yAt(0) * display.columns() + span.first + i];
+                check((pixel.green > 240) == ((written - (right - x)) % 7 == 0),
+                      "Resizing changed the age of a waterfall column.");
+            }
+        }
+        check(x == right, "Waterfall did not fill the expected width.");
+    };
+    const int initial = display.columns();
+    append(initial + 43);
+    verifyWidth(initial, initial);
+    display.ensureColumns(1920);
+    verifyWidth(1920, initial);
+    append(1920 - initial + 19);
+    verifyWidth(1920, 1920);
+    display.ensureColumns(3840);
+    append(200);
+    verifyWidth(3840, 2120);
+    append(2000);
+    verifyWidth(3840, 3840);
+    display.ensureColumns(800);
+    verifyWidth(800, 800);
+    verifyWidth(3840, 3840);
+}
+
 void verifyWaterfallPan() {
     SignalDisplay cached, reference;
     const ReceiverBand band{-500, 500, 100};
     FrequencyView view{2, 66, -256, 8};
     constexpr int rows = 96; // 150% scaling
     constexpr WaterfallBins bins{-50, 100, 10};
-    std::vector<std::uint8_t> frames(SignalDisplay::columns * bins.count);
+    std::vector<std::uint8_t> frames(cached.columns() * bins.count);
     for (std::size_t i = 0; i < frames.size(); ++i) frames[i] = static_cast<std::uint8_t>(i * 13);
     for (auto* display : {&cached, &reference}) {
         display->configure({});
@@ -617,9 +660,9 @@ void verifyWaterfallPan() {
         reference.project(view, band, rows);
         for (int row = 0; row < rows; ++row) {
             const int physical = (cached.topRow() + row) % rows;
-            check(std::memcmp(cached.pixels() + physical * SignalDisplay::columns,
-                              reference.pixels() + row * SignalDisplay::columns,
-                              SignalDisplay::columns * sizeof(Rgba)) == 0,
+            check(std::memcmp(cached.pixels() + physical * cached.columns(),
+                              reference.pixels() + row * reference.columns(),
+                              cached.columns() * sizeof(Rgba)) == 0,
                   "Panning while receiving changed historical or live waterfall pixels.");
         }
         check(!cached.project(view, band, rows).count, "An unchanged view reprojected history.");
@@ -631,6 +674,7 @@ void verify() {
     verifyContestCq();
     verifyAdaptiveWaterfall();
     verifyWaterfallPan();
+    verifyWideWaterfall();
     SignalDisplay display;
     display.configure({50, 50, 50, false});
     const auto band = receiverBand(ReceiverMode::Audio);
@@ -750,7 +794,7 @@ void verify() {
         for (auto span : display.historySpans(layout.left, layout.waterfallRight)) {
             if (x < span.x || x >= span.x + span.count) continue;
             const int row = view.yAt(800) - view.top;
-            return display.pixels()[row * SignalDisplay::columns + span.first + x - span.x];
+            return display.pixels()[row * display.columns() + span.first + x - span.x];
         }
         throw std::runtime_error("The selected age fell outside the waterfall history.");
     };

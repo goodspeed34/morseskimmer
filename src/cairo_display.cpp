@@ -303,6 +303,17 @@ std::vector<BandmapLabelPlacement> placeBandmapLabels(BandmapLayout layout, cons
     return labels;
 }
 
+void SignalDisplay::ensureColumns(int width) {
+    if (width <= columns()) return;
+    // A full ring starts at next_. Put it in time order before extending it.
+    // Keep the larger buffer on restore so maximizing again retains history.
+    if (captured_ == columns())
+        std::rotate(history_.begin(), history_.begin() + next_, history_.end());
+    history_.resize(width);
+    next_ = captured_;
+    projection_.reset(); // The texture stride changed.
+}
+
 void SignalDisplay::clear() {
     std::fill(pixels_.begin(), pixels_.end(), palette_.front());
     next_ = captured_ = 0;
@@ -334,8 +345,8 @@ void SignalDisplay::append(WaterfallBins bins, const std::vector<std::uint8_t>& 
         column.bins = bins;
         column.centerHz = centerHz;
         if (projection_) projectColumn(next_, 0, projection_->rows);
-        next_ = (next_ + 1) % columns;
-        captured_ = std::min(captured_ + 1, columns);
+        next_ = (next_ + 1) % columns();
+        captured_ = std::min(captured_ + 1, columns());
         ++framesWritten_;
     }
 }
@@ -362,7 +373,7 @@ SignalDisplay::RowUpdate SignalDisplay::project(FrequencyView view, ReceiverBand
     }
     if (end - begin == rows) {
         topRow_ = 0;
-        pixels_.assign(static_cast<std::size_t>(columns) * rows, palette_.front());
+        pixels_.assign(static_cast<std::size_t>(columns()) * rows, palette_.front());
     }
     projection_ = Projection{topEdgeHz, spanHz, passband, rows, centerHz};
     ++revision_;
@@ -420,7 +431,7 @@ void SignalDisplay::projectColumn(int column, int beginRow, int endRow) {
                 level = *std::max_element(levels + (low - start), levels + (high - start + 1));
             }
         }
-        pixels_[textureRow * columns + column] = palette_[level];
+        pixels_[textureRow * columns() + column] = palette_[level];
         if (++textureRow == projection_->rows) textureRow = 0;
     }
 }
@@ -443,7 +454,7 @@ std::array<WaterfallSpan, 2> SignalDisplay::historySpans(int left, int right) co
     const int visible = std::clamp(right - left, 0, captured_);
     const int recent = std::min(visible, next_);
     const int wrapped = visible - recent;
-    return {{{right - visible, columns - wrapped, wrapped},
+    return {{{right - visible, columns() - wrapped, wrapped},
              {right - recent, next_ - recent, recent}}};
 }
 

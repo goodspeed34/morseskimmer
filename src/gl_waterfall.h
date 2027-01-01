@@ -35,7 +35,7 @@ private:
     wxTimer historyTimer_;
     std::chrono::steady_clock::time_point lastPaint_;
     unsigned history_ = 0;
-    int historyHeight_ = 0, maxTextureSize_ = 0;
+    int historyWidth_ = 0, historyHeight_ = 0, maxTextureSize_ = 0;
     std::uint64_t uploadedFrames_ = 0, uploadedRevision_ = 0;
     std::vector<Tile> tiles_;
     std::unique_ptr<cairo_surface_t, decltype(&cairo_surface_destroy)> overlaySurface_{nullptr, cairo_surface_destroy};

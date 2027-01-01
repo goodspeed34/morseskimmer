@@ -68,7 +68,10 @@ void WaterfallCanvas::refreshHistory() {
 }
 
 void WaterfallCanvas::uploadHistory(int height) {
-    constexpr int width = SignalDisplay::columns;
+    // Time advances one logical pixel per frame. Grow in chunks during a drag.
+    const int visible = view_.waterfallRight - view_.left;
+    display_.ensureColumns(std::min(maxTextureSize_, (visible + 255) / 256 * 256));
+    const int width = display_.columns();
     const bool stale = uploadedRevision_ != display_.revision();
     const auto rows = display_.project(view_.frequency, passband_, height, view_.rfCenterHz);
     if (!history_) {
@@ -77,9 +80,10 @@ void WaterfallCanvas::uploadHistory(int height) {
         initializeTexture();
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
     }
-    if (historyHeight_ != height) {
+    if (historyWidth_ != width || historyHeight_ != height) {
         glBindTexture(GL_TEXTURE_2D, history_);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, display_.pixels());
+        historyWidth_ = width;
         historyHeight_ = height;
     } else if (stale || rows.count == height) {
         glBindTexture(GL_TEXTURE_2D, history_);
@@ -199,7 +203,7 @@ void WaterfallCanvas::paint(wxPaintEvent&) {
         return;
     }
     if (!maxTextureSize_) glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTextureSize_);
-    if (maxTextureSize_ < SignalDisplay::columns) {
+    if (maxTextureSize_ < SignalDisplay::initialColumns) {
         if (!reportedError_) {
             wxLogWarning("The OpenGL driver cannot provide the texture size needed by the waterfall.");
             reportedError_ = true;
@@ -239,8 +243,8 @@ void WaterfallCanvas::paint(wxPaintEvent&) {
         for (const auto span : spans) {
             if (!span.count) continue;
             quad(span.x, view.top, span.count, view.bottom - view.top,
-                 static_cast<double>(span.first) / SignalDisplay::columns,
-                 static_cast<double>(span.first + span.count) / SignalDisplay::columns, top, top + 1);
+                 static_cast<double>(span.first) / historyWidth_,
+                 static_cast<double>(span.first + span.count) / historyWidth_, top, top + 1);
         }
     }
     glEnable(GL_BLEND);

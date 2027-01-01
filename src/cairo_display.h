@@ -78,7 +78,9 @@ struct CanvasColors {
 
 class SignalDisplay {
 public:
-    static constexpr int columns = 1024;
+    static constexpr int initialColumns = 1024;
+    int columns() const { return static_cast<int>(history_.size()); }
+    void ensureColumns(int width);
     void clear();
     void setRange(WaterfallRange range, std::int64_t centerHz);
     void append(WaterfallBins bins, const std::vector<std::uint8_t>& frames, std::int64_t centerHz = 0);
@@ -115,7 +117,7 @@ private:
     void updateRowSamples(const Column& column);
     void projectColumn(int column, int beginRow, int endRow);
 
-    std::array<Column, columns> history_;
+    std::vector<Column> history_{initialColumns};
     std::optional<WaterfallRange> retainedRange_;
     bool absoluteRange_ = false;
     std::vector<Rgba> pixels_;
