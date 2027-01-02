@@ -1,4 +1,4 @@
-project('Morse Skimmer', 'c', 'cpp', version: '0.5.0', license: 'GPL-3.0-or-later',
+project('Morse Skimmer', 'c', 'cpp', version: '0.6.0', license: 'GPL-3.0-or-later',
         meson_version: '>=0.63', default_options: ['cpp_std=c++17', 'warning_level=3'])
 
 python = import('python').find_installation()

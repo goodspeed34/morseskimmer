@@ -1,0 +1,22 @@
+name: Build Linux AppImage
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build, test and package
+        run: tools/build-appimage-docker.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/MorseSkimmer-*-x86_64.AppImage
+          archive: false
+          if-no-files-found: error

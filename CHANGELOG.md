@@ -1,9 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 - Fixed the waterfall stopping at 1,024 columns in wide or maximized windows.
 - Sped up waterfall resizing, tuning and color adjustments on large displays.
+- Updated Vail to focus decoding on the selected passband and share processing
+  time across I/Q slices. Fewer decoder workers compete with the interface.
 - Reduced CPU use when converting high SoapySDR input rates to narrower
   receiver bandwidths.
 - Added native reception from SDRs through SoapySDR in source builds, with
