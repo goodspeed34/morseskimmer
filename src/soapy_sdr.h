@@ -54,8 +54,11 @@ public:
     void reset();
 
 private:
-    int factor_, quarter_;
+    struct Stage {
+        int factor = 1;
+        std::vector<float> taps, re, im;
+    };
+    Stage first_, final_;
+    int quarter_;
     unsigned phase_ = 0;
-    std::vector<float> taps_, re_, im_;
-    std::size_t next_ = 0; // Where the next output's window starts.
 };

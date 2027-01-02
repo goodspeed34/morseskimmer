@@ -3,7 +3,9 @@
 ## Unreleased
 
 - Fixed the waterfall stopping at 1,024 columns in wide or maximized windows.
-
+- Sped up waterfall resizing, tuning and color adjustments on large displays.
+- Reduced CPU use when converting high SoapySDR input rates to narrower
+  receiver bandwidths.
 - Added native reception from SDRs through SoapySDR in source builds, with
   tuning, gain, antenna, frequency correction and driver settings.
 

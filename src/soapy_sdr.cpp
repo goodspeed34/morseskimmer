@@ -78,55 +78,97 @@ SoapySdrRate chooseSoapySdrRate(const std::vector<SoapySdrRateRange>& ranges, in
     return best;
 }
 
-IqDecimator::IqDecimator(int factor, int quarter) : factor_(factor), quarter_(quarter) {
-    if (factor_ > 1) {
-        // Kaiser window, 80 dB down from the output's band edge so that nothing folds into view.
-        constexpr double attenuation = 80, pass = 0.44, stop = 0.5;
-        const double beta = 0.1102 * (attenuation - 8.7);
-        const int length = static_cast<int>(std::ceil((attenuation - 8) * factor_ / (2.285 * 2 * pi * (stop - pass)))) | 1;
-        const double cutoff = (pass + stop) / 2 / factor_;
-        std::vector<double> taps(length);
-        double sum = 0;
-        for (int i = 0; i < length; ++i) {
-            const double t = i - (length - 1) / 2;
-            const double sinc = t == 0 ? 2 * cutoff : std::sin(2 * pi * cutoff * t) / (pi * t);
-            const double x = 2.0 * i / (length - 1) - 1;
-            taps[i] = sinc * besselI0(beta * std::sqrt(std::max(0.0, 1 - x * x)));
-            sum += taps[i];
-        }
-        for (const double tap : taps) taps_.push_back(static_cast<float>(tap / sum));
-    } else {
-        taps_ = {1.0f};
+namespace {
+// Pass and stop frequencies are fractions of this stage's output rate.
+std::vector<float> lowPass(int factor, double pass, double stop, double attenuation) {
+    const double beta = 0.1102 * (attenuation - 8.7);
+    const int length = static_cast<int>(std::ceil((attenuation - 8) * factor / (2.285 * 2 * pi * (stop - pass)))) | 1;
+    const double cutoff = (pass + stop) / 2 / factor;
+    std::vector<double> taps(length);
+    double sum = 0;
+    for (int i = 0; i < length; ++i) {
+        const double t = i - (length - 1) / 2;
+        const double sinc = t == 0 ? 2 * cutoff : std::sin(2 * pi * cutoff * t) / (pi * t);
+        const double x = 2.0 * i / (length - 1) - 1;
+        taps[i] = sinc * besselI0(beta * std::sqrt(std::max(0.0, 1 - x * x)));
+        sum += taps[i];
     }
+    std::vector<float> result;
+    result.reserve(length);
+    for (const double tap : taps) result.push_back(static_cast<float>(tap / sum));
+    return result;
+}
+}
+
+IqDecimator::IqDecimator(int factor, int quarter) : quarter_(quarter) {
+    if (factor < 1) throw std::invalid_argument("Invalid I/Q decimation factor.");
+    // Leave a small divisor for the steep final filter. Prime factors and
+    // small reductions use the original single-stage response.
+    if (factor >= 8) {
+        int last = 0;
+        for (int divisor = 2; divisor * divisor <= factor; ++divisor) {
+            if (factor % divisor) continue;
+            last = divisor;
+            if (last >= 4) break;
+        }
+        if (last) {
+            first_.factor = factor / last;
+            // Only the final Nyquist band must survive. Its nearest alias
+            // starts at one intermediate sample rate minus that bandwidth.
+            const double edge = 0.5 / last;
+            first_.taps = lowPass(first_.factor, edge, 1 - edge, 100);
+            factor = last;
+        }
+    }
+    final_.factor = factor;
+    final_.taps = factor == 1 ? std::vector<float>{1} : lowPass(factor, 0.44, 0.5, 80);
 }
 
 void IqDecimator::reset() {
     phase_ = 0;
-    next_ = 0;
-    re_.clear();
-    im_.clear();
+    for (auto* stage : {&first_, &final_}) {
+        stage->re.clear();
+        stage->im.clear();
+    }
 }
 
 void IqDecimator::process(const float* iq, std::size_t frames, std::vector<float>& out) {
+    auto& input = first_.factor > 1 ? first_ : final_;
     for (std::size_t i = 0; i < frames; ++i) {
         const float re = iq[2 * i], im = iq[2 * i + 1];
         // Turn back by a quarter each sample, which moves the wanted center to zero.
         switch (phase_) {
-            case 0: re_.push_back(re); im_.push_back(im); break;
-            case 1: re_.push_back(im); im_.push_back(-re); break;
-            case 2: re_.push_back(-re); im_.push_back(-im); break;
-            default: re_.push_back(-im); im_.push_back(re); break;
+            case 0: input.re.push_back(re); input.im.push_back(im); break;
+            case 1: input.re.push_back(im); input.im.push_back(-re); break;
+            case 2: input.re.push_back(-re); input.im.push_back(-im); break;
+            default: input.re.push_back(-im); input.im.push_back(re); break;
         }
         phase_ = (phase_ + static_cast<unsigned>(quarter_ + 4)) % 4;
     }
-    for (; next_ + taps_.size() <= re_.size(); next_ += factor_) {
-        out.push_back(dot(re_.data() + next_, taps_.data(), taps_.size()));
-        out.push_back(dot(im_.data() + next_, taps_.data(), taps_.size()));
+    // Each kernel spans at least one stride. Keep the incomplete window
+    // for the next call, even when a device splits a block mid-stride.
+    const auto filter = [](Stage& stage, auto emit) {
+        const auto length = stage.taps.size();
+        std::size_t used = 0;
+        for (; used + length <= stage.re.size(); used += stage.factor) {
+            emit(dot(stage.re.data() + used, stage.taps.data(), length),
+                 dot(stage.im.data() + used, stage.taps.data(), length));
+        }
+        if (used) {
+            stage.re.erase(stage.re.begin(), stage.re.begin() + used);
+            stage.im.erase(stage.im.begin(), stage.im.begin() + used);
+        }
+    };
+    if (first_.factor > 1) {
+        filter(first_, [this](float re, float im) {
+            final_.re.push_back(re);
+            final_.im.push_back(im);
+        });
     }
-    const auto used = static_cast<std::ptrdiff_t>(std::min(next_, re_.size()));
-    re_.erase(re_.begin(), re_.begin() + used);
-    im_.erase(im_.begin(), im_.begin() + used);
-    next_ -= static_cast<std::size_t>(used);
+    filter(final_, [&](float re, float im) {
+        out.push_back(re);
+        out.push_back(im);
+    });
 }
 
 #ifdef MS_SOAPYSDR

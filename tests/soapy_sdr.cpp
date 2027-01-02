@@ -94,6 +94,41 @@ void testDecimator() {
     }
 }
 
+void testWideDecimation() {
+    // Frequencies are in units of the final sample rate. Include aliases
+    // around both the intermediate and final sampling frequencies.
+    for (const auto [factor, intermediate] : {std::pair{8, 2}, {9, 3}, {26, 2}, {104, 4}, {208, 4}, {17, 1}}) {
+        for (const int quarter : {-1, 1}) {
+            IqDecimator decimator(factor, quarter);
+            std::vector<float> input, whole, sliced;
+            const int frames = 1400 * factor + 11;
+            for (int i = 0; i < frames; ++i) {
+                const auto tone = [&](double hz) {
+                    return std::polar(1.0, 2 * pi * (quarter * 0.25 + hz / factor) * i);
+                };
+                const auto sample = tone(0.125) + tone(-0.44) + tone(0.55) + tone(intermediate - 0.4)
+                                  + tone(-intermediate + 0.25);
+                input.push_back(static_cast<float>(sample.real()));
+                input.push_back(static_cast<float>(sample.imag()));
+            }
+            decimator.process(input.data(), frames, whole);
+            require(whole.size() > 2400, "Insufficient output from wide I/Q decimation.");
+            for (double hz : {0.125, -0.44})
+                require(std::abs(level(whole, hz, 1, 1)) < 0.1, "Wide I/Q decimation lost a passband signal.");
+            for (double hz : {-0.45, -0.4, 0.25})
+                require(level(whole, hz, 1, 1) < -75, "A decimation stage aliased a signal into the passband.");
+
+            decimator.reset();
+            for (int at = 0; at < frames;) {
+                const int count = std::min(frames - at, 1 + at % 997);
+                decimator.process(input.data() + 2 * at, count, sliced);
+                at += count;
+            }
+            require(sliced == whole, "Reset or a partial I/Q block changed the decimated signal.");
+        }
+    }
+}
+
 #ifdef MS_SOAPYSDR
 constexpr double stationHz = 14032000, strongHz = 14150000;
 std::atomic<int> openDevices{0}, openStreams{0};
@@ -340,6 +375,7 @@ int main(int argc, char** argv) {
 #endif
         testRates();
         testDecimator();
+        testWideDecimation();
 #ifdef MS_SOAPYSDR
         testCapture();
         testCorrection();

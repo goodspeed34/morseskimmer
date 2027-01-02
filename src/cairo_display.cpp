@@ -315,6 +315,7 @@ void SignalDisplay::ensureColumns(int width) {
 }
 
 void SignalDisplay::clear() {
+    std::fill(intensities_.begin(), intensities_.end(), 0);
     std::fill(pixels_.begin(), pixels_.end(), palette_.front());
     next_ = captured_ = 0;
     framesWritten_ = 0;
@@ -333,15 +334,17 @@ void SignalDisplay::setRange(WaterfallRange range, std::int64_t centerHz) {
 }
 
 void SignalDisplay::append(WaterfallBins bins, const std::vector<std::uint8_t>& frames, std::int64_t centerHz) {
-    if (!bins.count) return;
+    if (bins.count <= 0) return;
     const auto count = static_cast<std::size_t>(bins.count);
-    for (std::size_t start = 0; start < frames.size(); start += count) {
+    for (std::size_t start = 0; start + count <= frames.size(); start += count) {
         auto& column = history_[next_];
         const auto* first = frames.data() + start;
-        if (column.levels.capacity() > count * 2)
-            column.levels = std::vector<std::uint8_t>(first, first + count);
+        if (column.levels.capacity() > (count + 1) * 2)
+            column.levels = std::vector<std::uint8_t>(count + 1);
         else
-            column.levels.assign(first, first + count);
+            column.levels.resize(count + 1);
+        std::copy_n(first, count, column.levels.data());
+        column.levels[count] = 0;
         column.bins = bins;
         column.centerHz = centerHz;
         if (projection_) projectColumn(next_, 0, projection_->rows);
@@ -373,65 +376,78 @@ SignalDisplay::RowUpdate SignalDisplay::project(FrequencyView view, ReceiverBand
     }
     if (end - begin == rows) {
         topRow_ = 0;
-        pixels_.assign(static_cast<std::size_t>(columns()) * rows, palette_.front());
+        const auto size = static_cast<std::size_t>(columns()) * rows;
+        intensities_.resize(size);
+        pixels_.resize(size);
+        // The captured prefix is about to be overwritten in full.
+        const auto empty = static_cast<std::size_t>(captured_) * rows;
+        std::fill(intensities_.begin() + empty, intensities_.end(), 0);
+        std::fill(pixels_.begin() + empty, pixels_.end(), palette_.front());
     }
     projection_ = Projection{topEdgeHz, spanHz, passband, rows, centerHz};
     ++revision_;
-    rowHzPerBin_ = 0;
+    rowBins_ = {};
     for (int column = 0; column < captured_; ++column) projectColumn(column, begin, end);
+    // A live column after a pan needs the entire mapping, not just the exposed edge.
+    if (end - begin != rows) rowBins_ = {};
     return {(topRow_ + begin) % rows, end - begin};
 }
 
-void SignalDisplay::updateRowSamples(const Column& column) {
+void SignalDisplay::updateRowSamples(const Column& column, int begin, int end) {
     const auto [topEdgeHz, spanHz, passband, rows, centerHz] = *projection_;
     const double hzPerRow = spanHz / rows;
-    rowHzPerBin_ = column.bins.hzPerBin;
+    rowBins_ = column.bins;
     rowCenterHz_ = column.centerHz;
-    rowSamples_.assign(rows, {0, -1});
-    const double binsPerRow = hzPerRow / rowHzPerBin_;
+    // Cache offsets into columns with the same captured span. The extra
+    // zero at the end supplies a missing neighbor at an interpolated edge.
+    const int count = rowBins_.count;
+    const auto index = [count](std::int64_t bin) { return bin >= 0 && bin < count ? static_cast<int>(bin) : count; };
+    rowSamples_.resize(rows);
+    const double binsPerRow = hzPerRow / rowBins_.hzPerBin;
     const auto shift = centerHz - rowCenterHz_;
-    const auto binAt = [&](double hz) { return (hz + shift) / rowHzPerBin_; };
-    for (int row = 0; row < rows; ++row) {
+    const auto binAt = [&](double hz) { return (hz + shift) / rowBins_.hzPerBin; };
+    for (int row = begin; row < end; ++row) {
+        rowSamples_[row] = {count, count};
         const double edge = topEdgeHz * rows - row * spanHz;
         const double center = (edge - spanHz * 0.5) / rows;
         const double low = std::max((edge - spanHz) / rows, static_cast<double>(passband.low));
         const double high = std::min(edge / rows, static_cast<double>(passband.high));
         if (low >= high) continue;
         if (binsPerRow >= 1) {
-            rowSamples_[row] = {static_cast<std::int64_t>(std::ceil(binAt(low))),
-                                static_cast<std::int64_t>(std::ceil(binAt(high))) - 1};
+            const auto first = static_cast<std::int64_t>(std::ceil(binAt(low))) - rowBins_.first;
+            const auto last = static_cast<std::int64_t>(std::ceil(binAt(high))) - rowBins_.first - 1;
+            if (first <= last && first < count && last >= 0)
+                rowSamples_[row] = {static_cast<int>(std::max<std::int64_t>(first, 0)),
+                                    static_cast<int>(std::min<std::int64_t>(last, count - 1))};
             continue;
         }
         const double bin = binAt(std::clamp(center, low, high));
         const auto first = static_cast<std::int64_t>(std::floor(bin));
-        rowSamples_[row] = {first, first + (bin > first), bin - first};
+        const auto offset = first - rowBins_.first;
+        rowSamples_[row] = {index(offset), index(offset + (bin > first)), bin - first};
     }
 }
 
 void SignalDisplay::projectColumn(int column, int beginRow, int endRow) {
     const auto& history = history_[column];
-    if (rowHzPerBin_ != history.bins.hzPerBin || rowCenterHz_ != history.centerHz)
-        updateRowSamples(history);
-    const std::int64_t start = history.bins.first;
-    const std::int64_t end = start + history.bins.count;
+    if (rowBins_.hzPerBin != history.bins.hzPerBin || rowCenterHz_ != history.centerHz ||
+        rowBins_.first != history.bins.first || rowBins_.count != history.bins.count)
+        updateRowSamples(history, beginRow, endRow);
     const auto* levels = history.levels.data();
-    const auto levelAt = [&](std::int64_t bin) { return bin >= start && bin < end ? levels[bin - start] : 0; };
+    const auto offset = static_cast<std::size_t>(column) * projection_->rows;
+    auto* intensity = intensities_.data() + offset;
+    auto* pixels = pixels_.data() + offset;
     int textureRow = topRow_ + beginRow;
     if (textureRow >= projection_->rows) textureRow -= projection_->rows;
     for (int row = beginRow; row < endRow; ++row) {
         const auto [first, last, fraction] = rowSamples_[row];
-        const auto low = std::max(first, start);
-        const auto high = std::min(last, end - 1);
-        int level = 0;
-        if (low <= high) {
-            if (fraction > 0) {
-                const int lower = levelAt(first);
-                level = static_cast<int>(lower + fraction * (levelAt(last) - lower) + 0.5);
-            } else {
-                level = *std::max_element(levels + (low - start), levels + (high - start + 1));
-            }
-        }
-        pixels_[textureRow * columns() + column] = palette_[level];
+        int level = levels[first];
+        if (fraction > 0)
+            level = static_cast<int>(level + fraction * (levels[last] - level) + 0.5);
+        else if (last > first)
+            level = *std::max_element(levels + first, levels + last + 1);
+        intensity[textureRow] = static_cast<std::uint8_t>(level);
+        pixels[textureRow] = palette_[level];
         if (++textureRow == projection_->rows) textureRow = 0;
     }
 }
@@ -447,7 +463,12 @@ void SignalDisplay::configure(WaterfallSettings appearance) {
                                                 0.0f, 1.0f), gamma);
         palette_[i] = waterfallColor(level, appearance.color);
     }
-    projection_.reset();
+    // Palette edits leave the FFT sampling and circular row offset intact.
+    if (projection_) {
+        std::transform(intensities_.begin(), intensities_.end(), pixels_.begin(),
+                       [this](std::uint8_t level) { return palette_[level]; });
+        ++revision_;
+    }
 }
 
 std::array<WaterfallSpan, 2> SignalDisplay::historySpans(int left, int right) const {

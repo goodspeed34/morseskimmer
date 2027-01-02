@@ -529,7 +529,7 @@ void verifyAdaptiveWaterfall() {
     const FrequencyView wide{0, 385, band.low, 1000};
     const FrequencyView zoomed{0, 101, carrierHz - 50, 1};
     const auto greenAt = [&](const FrequencyView& view, int hz, int column) {
-        return display.pixels()[view.yAt(hz) * display.columns() + column].green;
+        return display.pixels(column)[view.yAt(hz)].green;
     };
     display.project(wide, band, wide.bottom);
     check(greenAt(wide, carrierHz, 0) > 240, "A narrow carrier disappeared from the wide waterfall.");
@@ -543,7 +543,7 @@ void verifyAdaptiveWaterfall() {
           "Zoom did not interpolate the original FFT bins.");
     display.project(zoomed, band, zoomed.bottom * 2);
     const int centerRow = zoomed.yAt(carrierHz) * 2;
-    check(display.pixels()[centerRow * display.columns()].green > 230,
+    check(display.pixels()[centerRow].green > 230,
           "High-DPI projection moved the carrier away from its ruler position.");
 
     auto panned = zoomed;
@@ -610,7 +610,7 @@ void verifyWideWaterfall() {
         for (auto span : display.historySpans(10, right)) {
             check(span.x == x, "Gap in wide waterfall history.");
             for (int i = 0; i < span.count; ++i, ++x) {
-                const auto pixel = display.pixels()[view.yAt(0) * display.columns() + span.first + i];
+                const auto pixel = display.pixels(span.first + i)[view.yAt(0)];
                 check((pixel.green > 240) == ((written - (right - x)) % 7 == 0),
                       "Resizing changed the age of a waterfall column.");
             }
@@ -656,14 +656,20 @@ void verifyWaterfallPan() {
         check(update.count == expected, "Pan updated the wrong number of waterfall rows.");
         const int first = pixels > 0 ? cached.topRow() : (cached.topRow() + rows - expected) % rows;
         check(update.first == first, "Pan uploaded the wrong edge of the waterfall.");
-        reference.configure({}); // Force a full projection from the original FFT history.
+        const auto top = cached.topRow();
+        const auto revision = cached.revision();
+        const WaterfallSettings appearance{50 + pixels / 2, 60, 40, pixels > 0};
+        cached.configure(appearance);
+        reference.configure(appearance);
+        check(cached.revision() != revision && !cached.project(view, band, rows).count && cached.topRow() == top,
+              "Palette adjustment invalidated the waterfall projection.");
+        reference.project(view, band, rows + 1); // Force a full projection from the original FFT history.
         reference.project(view, band, rows);
         for (int row = 0; row < rows; ++row) {
             const int physical = (cached.topRow() + row) % rows;
-            check(std::memcmp(cached.pixels() + physical * cached.columns(),
-                              reference.pixels() + row * reference.columns(),
-                              cached.columns() * sizeof(Rgba)) == 0,
-                  "Panning while receiving changed historical or live waterfall pixels.");
+            for (int column = 0; column < cached.columns(); ++column)
+                check(std::memcmp(cached.pixels(column) + physical, reference.pixels(column) + row, sizeof(Rgba)) == 0,
+                      "Panning while receiving changed historical or live waterfall pixels.");
         }
         check(!cached.project(view, band, rows).count, "An unchanged view reprojected history.");
     }
@@ -794,7 +800,7 @@ void verify() {
         for (auto span : display.historySpans(layout.left, layout.waterfallRight)) {
             if (x < span.x || x >= span.x + span.count) continue;
             const int row = view.yAt(800) - view.top;
-            return display.pixels()[row * display.columns() + span.first + x - span.x];
+            return display.pixels(span.first + x - span.x)[row];
         }
         throw std::runtime_error("The selected age fell outside the waterfall history.");
     };

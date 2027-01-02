@@ -24,12 +24,17 @@ void initializeTexture() {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 }
 
-void quad(int x, int y, int width, int height, double s0 = 0, double s1 = 1, double t0 = 0, double t1 = 1) {
+void quad(int x, int y, int width, int height, double s0 = 0, double s1 = 1, double t0 = 0, double t1 = 1,
+          bool transpose = false) {
+    const auto texCoord = [transpose](double s, double t) {
+        if (transpose) glTexCoord2d(t, s);
+        else glTexCoord2d(s, t);
+    };
     glBegin(GL_QUADS);
-    glTexCoord2d(s0, t0); glVertex2i(x, y);
-    glTexCoord2d(s1, t0); glVertex2i(x + width, y);
-    glTexCoord2d(s1, t1); glVertex2i(x + width, y + height);
-    glTexCoord2d(s0, t1); glVertex2i(x, y + height);
+    texCoord(s0, t0); glVertex2i(x, y);
+    texCoord(s1, t0); glVertex2i(x + width, y);
+    texCoord(s1, t1); glVertex2i(x + width, y + height);
+    texCoord(s0, t1); glVertex2i(x, y + height);
     glEnd();
 }
 
@@ -78,39 +83,41 @@ void WaterfallCanvas::uploadHistory(int height) {
         glGenTextures(1, &history_);
         glBindTexture(GL_TEXTURE_2D, history_);
         initializeTexture();
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+        // Frequency runs along S and time along T. Each live column is a
+        // contiguous texture row, independent of the width of the window.
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
     }
     if (historyWidth_ != width || historyHeight_ != height) {
         glBindTexture(GL_TEXTURE_2D, history_);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, display_.pixels());
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, height, width, 0, GL_RGBA, GL_UNSIGNED_BYTE, display_.pixels());
         historyWidth_ = width;
         historyHeight_ = height;
     } else if (stale || rows.count == height) {
         glBindTexture(GL_TEXTURE_2D, history_);
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, display_.pixels());
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, height, width, GL_RGBA, GL_UNSIGNED_BYTE, display_.pixels());
     } else {
         const int written = static_cast<int>(std::min<std::uint64_t>(display_.framesWritten() - uploadedFrames_, width));
         if (!written && !rows.count) return;
         glBindTexture(GL_TEXTURE_2D, history_);
         // A pan and new live columns can arrive in the same paint.
         if (rows.count) {
+            glPixelStorei(GL_UNPACK_ROW_LENGTH, height);
             const int tail = std::min(rows.count, height - rows.first);
-            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, rows.first, width, tail, GL_RGBA, GL_UNSIGNED_BYTE,
-                            display_.pixels() + rows.first * width);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, rows.first, 0, tail, width, GL_RGBA, GL_UNSIGNED_BYTE,
+                            display_.pixels() + rows.first);
             if (tail < rows.count)
-                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, rows.count - tail, GL_RGBA, GL_UNSIGNED_BYTE,
+                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, rows.count - tail, width, GL_RGBA, GL_UNSIGNED_BYTE,
                                 display_.pixels());
+            glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
         }
         const int recent = std::min(written, display_.nextColumn());
         const int wrapped = written - recent;
-        glPixelStorei(GL_UNPACK_ROW_LENGTH, width);
         if (wrapped)
-            glTexSubImage2D(GL_TEXTURE_2D, 0, width - wrapped, 0, wrapped, height,
-                            GL_RGBA, GL_UNSIGNED_BYTE, display_.pixels() + width - wrapped);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, width - wrapped, height, wrapped,
+                            GL_RGBA, GL_UNSIGNED_BYTE, display_.pixels(width - wrapped));
         if (recent)
-            glTexSubImage2D(GL_TEXTURE_2D, 0, display_.nextColumn() - recent, 0, recent, height,
-                            GL_RGBA, GL_UNSIGNED_BYTE, display_.pixels() + display_.nextColumn() - recent);
-        glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, display_.nextColumn() - recent, height, recent,
+                            GL_RGBA, GL_UNSIGNED_BYTE, display_.pixels(display_.nextColumn() - recent));
     }
     uploadedFrames_ = display_.framesWritten();
     uploadedRevision_ = display_.revision();
@@ -244,7 +251,7 @@ void WaterfallCanvas::paint(wxPaintEvent&) {
             if (!span.count) continue;
             quad(span.x, view.top, span.count, view.bottom - view.top,
                  static_cast<double>(span.first) / historyWidth_,
-                 static_cast<double>(span.first + span.count) / historyWidth_, top, top + 1);
+                 static_cast<double>(span.first + span.count) / historyWidth_, top, top + 1, true);
         }
     }
     glEnable(GL_BLEND);

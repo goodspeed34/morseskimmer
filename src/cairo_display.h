@@ -92,7 +92,10 @@ public:
                       std::uint64_t selected, bool running, BandmapLabelOptions options = {},
                       CanvasColors colors = {}) const;
     std::array<WaterfallSpan, 2> historySpans(int left, int right) const;
-    const Rgba* pixels() const { return pixels_.data(); }
+    // Each time column is contiguous, including in the OpenGL texture.
+    const Rgba* pixels(int column = 0) const {
+        return projection_ ? pixels_.data() + static_cast<std::size_t>(column) * projection_->rows : nullptr;
+    }
     int topRow() const { return topRow_; }
     int nextColumn() const { return next_; }
     std::uint64_t framesWritten() const { return framesWritten_; }
@@ -106,7 +109,7 @@ private:
         std::int64_t centerHz;
     };
     struct RowSample {
-        std::int64_t first, last;
+        int first, last;
         double fraction = 0;
     };
     struct Column {
@@ -114,17 +117,18 @@ private:
         WaterfallBins bins;
         std::int64_t centerHz = 0;
     };
-    void updateRowSamples(const Column& column);
+    void updateRowSamples(const Column& column, int begin, int end);
     void projectColumn(int column, int beginRow, int endRow);
 
     std::vector<Column> history_{initialColumns};
     std::optional<WaterfallRange> retainedRange_;
     bool absoluteRange_ = false;
+    std::vector<std::uint8_t> intensities_;
     std::vector<Rgba> pixels_;
     int topRow_ = 0;
     std::optional<Projection> projection_;
     std::vector<RowSample> rowSamples_;
-    double rowHzPerBin_ = 0;
+    WaterfallBins rowBins_;
     std::int64_t rowCenterHz_ = 0;
     std::array<Rgba, 256> palette_{};
     int next_ = 0;
